@@ -325,6 +325,19 @@ type Outcome = { id: string; result: string; detail?: string };
 async function finishVisual(message: any, kind: Kind, bytes: ArrayBuffer, mime: string): Promise<Outcome> {
   const caption = String(message.midia_legenda || "").trim();
   const path = message.midia_path || await storeMedia(message.id, bytes, mime);
+  // PDFs Maicon sends (quotes, price lists) are not read by the AI: he knows what is in them.
+  // The file is kept so it can be opened in the conversation; the message shows only its name/caption.
+  if (kind === "documento" && message.direcao === "enviada") {
+    const name = String(message.midia_nome || "").trim() || "PDF enviado";
+    const { error: sentError } = await db.from("whatsapp_mensagens").update({
+      mensagem: `📄 ${name}${caption ? `\n${caption}` : ""}`,
+      audio_status: "transcrito", transcricao_erro: null, transcricao_modelo: "sem_leitura_ia",
+      audio_tamanho_bytes: bytes.byteLength, transcricao_proxima_tentativa: null, transcricao_iniciada_em: null,
+      midia_path: path,
+    }).eq("id", message.id);
+    if (sentError) throw new ProviderError(`document_save_failed_${sentError.code}`, true);
+    return { id: message.id, result: "sent_document_not_read" };
+  }
   const { text, model } = kind === "documento"
     ? await readDocument(bytes, caption, String(message.midia_nome || ""))
     : await readImage(bytes, mime, caption);
@@ -454,7 +467,7 @@ Deno.serve(async req => {
     const messageId = String(body.message_id || "");
     if (!UUID.test(messageId)) return json({ error: "invalid_id" }, 400);
     const outcome = await processMessage(messageId);
-    const status = outcome.result === "transcribed" || outcome.result.startsWith("already") ? 200
+    const status = outcome.result === "transcribed" || outcome.result === "sent_document_not_read" || outcome.result.startsWith("already") ? 200
       : outcome.result === "audio_not_found" ? 404 : outcome.result === "not_configured" ? 503 : 502;
     return json(outcome, status);
   } catch (error) {
