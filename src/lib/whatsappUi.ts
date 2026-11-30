@@ -217,7 +217,36 @@ export function writeSession(key: string, value: unknown): void {
   }
 }
 
-export type SuggestionDraft = { text: string; targetId: string | null; contextIds: string[]; savedAt: number };
+/**
+ * Whether the reply box still makes sense after the conversation moved on.
+ * - 'answered': a message was sent to the customer after the draft (from the CRM, the phone or another
+ *   device). The reply was given, so the box is cleared.
+ * - 'outdated': the customer wrote again after the draft. An untouched AI suggestion is cleared so a new one
+ *   can be generated; text the user edited is kept (only flagged) so nothing typed is lost.
+ * - 'current': nothing happened after the draft.
+ */
+export type DraftState = 'current' | 'answered' | 'outdated';
+
+export function draftState(
+  draftAt: string | number | null | undefined,
+  messages: Array<{ recebida_em: string; direcao?: string | null }>,
+): DraftState {
+  if (draftAt === null || draftAt === undefined || draftAt === '') return 'current';
+  const since = new Date(draftAt).getTime();
+  if (!Number.isFinite(since)) return 'current';
+  const after = messages.filter(message => new Date(message.recebida_em).getTime() > since);
+  if (after.some(isSent)) return 'answered';
+  if (after.length > 0) return 'outdated';
+  return 'current';
+}
+
+export type SuggestionDraft = {
+  text: string; targetId: string | null; contextIds: string[]; savedAt: number;
+  /** The AI text this draft started from; equal to `text` while the user has not edited it. */
+  suggestion?: string | null;
+  /** When the draft started (AI generation or first typed letter); edits do not move it. */
+  startedAt?: number;
+};
 
 const DRAFT_PREFIX = 'whatsapp-draft:';
 const DRAFT_MAX_AGE_MS = 7 * 86400000;
@@ -228,7 +257,12 @@ export function readDraft(contactId: string): SuggestionDraft | null {
     if (!raw) return null;
     const draft = JSON.parse(raw) as SuggestionDraft;
     if (!draft || typeof draft.text !== 'string' || Date.now() - Number(draft.savedAt) > DRAFT_MAX_AGE_MS) return null;
-    return { text: draft.text, targetId: draft.targetId ?? null, contextIds: Array.isArray(draft.contextIds) ? draft.contextIds : [], savedAt: Number(draft.savedAt) };
+    return {
+      text: draft.text, targetId: draft.targetId ?? null, contextIds: Array.isArray(draft.contextIds) ? draft.contextIds : [],
+      savedAt: Number(draft.savedAt),
+      suggestion: typeof draft.suggestion === 'string' ? draft.suggestion : null,
+      startedAt: Number.isFinite(Number(draft.startedAt)) ? Number(draft.startedAt) : Number(draft.savedAt),
+    };
   } catch {
     return null;
   }

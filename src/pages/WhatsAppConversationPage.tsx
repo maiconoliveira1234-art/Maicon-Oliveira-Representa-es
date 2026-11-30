@@ -12,7 +12,7 @@ import {
   dayLabel,
   groupIntoBursts,
   isSent,
-  isSuggestionStale,
+  draftState,
   readDraft,
   readFunctionError,
   relativeTime,
@@ -132,7 +132,10 @@ export function WhatsAppConversationPage() {
 
   const [manualIds, setManualIds] = useState<Set<string> | null>(null); // null = automatic (last burst)
   const [draft, setDraft] = useState('');
-  const [suggestionAt, setSuggestionAt] = useState<string | null>(null);
+  // When the text in the reply box started (generated or first typed), and the AI text it came from.
+  const [draftAt, setDraftAt] = useState<string | null>(null);
+  const [suggestionText, setSuggestionText] = useState<string | null>(null);
+  const [clearedNotice, setClearedNotice] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -205,7 +208,9 @@ export function WhatsAppConversationPage() {
     draftReady.current = false;
     setManualIds(null);
     setDraft('');
-    setSuggestionAt(null);
+    setDraftAt(null);
+    setSuggestionText(null);
+    setClearedNotice(null);
     void loadData(false);
     const tick = () => {
       if (!document.hidden) void loadData(true);
@@ -246,20 +251,49 @@ export function WhatsAppConversationPage() {
         const isAuto = sameMessages.length === auto.size && sameMessages.every(id => auto.has(id));
         if (!isAuto) setManualIds(new Set(sameMessages));
       }
-      setSuggestionAt(new Date(saved.savedAt).toISOString());
+      setDraftAt(new Date(saved.startedAt ?? saved.savedAt).toISOString());
+      setSuggestionText(saved.suggestion ?? null);
     } else {
       const withSuggestion = [...messages].reverse().find(item => item.sugestao_resposta);
       if (withSuggestion && latestIncoming && withSuggestion.id === latestIncoming.id && !autoContext.answered) {
         setDraft(withSuggestion.sugestao_resposta || '');
-        setSuggestionAt(withSuggestion.sugestao_gerada_em);
+        setDraftAt(withSuggestion.sugestao_gerada_em);
+        setSuggestionText(withSuggestion.sugestao_resposta);
       }
     }
   }, [loading, contatoId, messages, lastBurst, latestIncoming, autoContext.answered]);
 
   useEffect(() => {
     if (!contatoId || !draftReady.current) return;
-    writeDraft(contatoId, { text: draft, targetId: target?.id ?? null, contextIds: contextMessages.map(item => item.id) });
-  }, [draft, contatoId, target, contextMessages]);
+    writeDraft(contatoId, {
+      text: draft, targetId: target?.id ?? null, contextIds: contextMessages.map(item => item.id),
+      suggestion: suggestionText, startedAt: draftAt ? new Date(draftAt).getTime() : Date.now(),
+    });
+  }, [draft, contatoId, target, contextMessages, suggestionText, draftAt]);
+
+  // The conversation moved on after the text in the box: clear it so the area is ready for what comes next.
+  // Answered (a message went out after it) -> always cleared. Customer wrote again -> an untouched AI
+  // suggestion is cleared; text the user edited stays, flagged below, with a button to clear it.
+  const state = draft.trim() ? draftState(draftAt, messages) : 'current';
+  useEffect(() => {
+    if (!draftReady.current || state === 'current') return;
+    const untouched = suggestionText !== null && draft === suggestionText;
+    if (state === 'outdated' && !untouched) return;
+    setDraft('');
+    setDraftAt(null);
+    setSuggestionText(null);
+    setManualIds(null);
+    setClearedNotice(state === 'answered'
+      ? 'Esta conversa já foi respondida. A sugestão anterior foi removida.'
+      : 'Chegou mensagem nova. A sugestão anterior foi removida; gere uma nova.');
+  }, [state, draft, suggestionText]);
+
+  const clearDraft = () => {
+    setDraft('');
+    setDraftAt(null);
+    setSuggestionText(null);
+    setManualIds(null);
+  };
 
   useEffect(() => {
     if (loading || scrolled.current || messages.length === 0) return;
@@ -284,7 +318,7 @@ export function WhatsAppConversationPage() {
     box.style.overflowY = box.scrollHeight + borders > max ? 'auto' : 'hidden';
   }, [draft, loading]);
 
-  const stale = Boolean(draft.trim()) && isSuggestionStale(suggestionAt, latestIncoming?.recebida_em);
+  const stale = state === 'outdated';
 
   const generate = async () => {
     if (!target) return;
@@ -304,7 +338,9 @@ export function WhatsAppConversationPage() {
       if (freshError) throw freshError;
       if (!fresh?.sugestao_resposta) throw new Error('A IA não devolveu texto. Gere novamente.');
       setDraft(fresh.sugestao_resposta);
-      setSuggestionAt(fresh.sugestao_gerada_em || new Date().toISOString());
+      setSuggestionText(fresh.sugestao_resposta);
+      setDraftAt(fresh.sugestao_gerada_em || new Date().toISOString());
+      setClearedNotice(null);
       await loadData(true);
     } catch (err: any) {
       setError(err?.message || 'Não foi possível gerar a sugestão.');
@@ -327,7 +363,8 @@ export function WhatsAppConversationPage() {
       if (invokeError || data?.error) throw new Error(await readFunctionError(invokeError, data));
       setConfirmOpen(false);
       setDraft('');
-      setSuggestionAt(null);
+      setDraftAt(null);
+      setSuggestionText(null);
       setManualIds(null);
       setSentNotice(data?.warning ? 'Mensagem enviada, mas não apareceu na conversa ainda. Atualize a tela.' : 'Mensagem enviada.');
       window.setTimeout(() => setSentNotice(null), 5000);
@@ -625,7 +662,16 @@ export function WhatsAppConversationPage() {
         <textarea
           ref={draftBoxRef}
           value={draft}
-          onChange={event => setDraft(event.target.value)}
+          onChange={event => {
+            const value = event.target.value;
+            // Typing in an empty box starts a new draft.
+            if (!draft.trim() && value.trim()) {
+              setDraftAt(new Date().toISOString());
+              setSuggestionText(null);
+            }
+            setDraft(value);
+            setClearedNotice(null);
+          }}
           rows={3}
           placeholder="Gere uma sugestão ou escreva a resposta aqui. Nada é enviado sem você."
           className="mt-1 w-full resize-none rounded-xl border border-violet-200 bg-white p-3 text-base leading-relaxed text-neutral-900 outline-none focus:border-violet-400"
@@ -634,7 +680,16 @@ export function WhatsAppConversationPage() {
         {stale && (
           <div className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
             <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-            Chegou mensagem nova depois desta sugestão. Gere de novo antes de enviar.
+            <span className="flex-1">Chegou mensagem nova depois deste texto. Revise ou gere de novo antes de enviar.</span>
+            <button type="button" onClick={clearDraft} className="shrink-0 rounded-md border border-amber-300 bg-white px-2 py-0.5 font-black text-amber-900">
+              Limpar
+            </button>
+          </div>
+        )}
+
+        {clearedNotice && !draft.trim() && (
+          <div role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-neutral-100 px-3 py-2 text-xs font-semibold text-neutral-700">
+            <Check size={15} className="shrink-0" /> {clearedNotice}
           </div>
         )}
 

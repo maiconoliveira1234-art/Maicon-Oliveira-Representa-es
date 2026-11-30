@@ -3,6 +3,7 @@ import {
   audioState,
   groupIntoBursts,
   isSuggestionStale,
+  draftState,
   matchesQuery,
   replyContext,
   messageForErrorCode,
@@ -85,6 +86,18 @@ assert.match(audioState({ ...baseAudio, audio_status: 'erro', transcricao_erro: 
 assert.equal(isSuggestionStale('2026-11-13T15:00:00.000Z', '2026-11-13T15:10:00.000Z'), true);
 assert.equal(isSuggestionStale('2026-11-13T15:10:00.000Z', '2026-11-13T15:00:00.000Z'), false);
 assert.equal(isSuggestionStale(null, '2026-11-13T15:00:00.000Z'), false);
+
+// Reply box after the conversation moved on.
+const conv = [
+  { recebida_em: '2026-11-13T15:00:00.000Z', direcao: 'recebida' },
+  { recebida_em: '2026-11-13T15:20:00.000Z', direcao: 'enviada' },
+];
+assert.equal(draftState('2026-11-13T15:05:00.000Z', conv), 'answered'); // answered on the phone after the suggestion
+assert.equal(draftState('2026-11-13T15:25:00.000Z', conv), 'current');
+assert.equal(draftState('2026-11-13T15:25:00.000Z', [...conv, { recebida_em: '2026-11-13T15:30:00.000Z', direcao: 'recebida' }]), 'outdated');
+assert.equal(draftState('2026-11-13T15:05:00.000Z', [...conv, { recebida_em: '2026-11-13T15:30:00.000Z', direcao: 'recebida' }]), 'answered');
+assert.equal(draftState(null, conv), 'current');
+assert.equal(draftState(Date.parse('2026-11-13T15:05:00.000Z'), conv), 'answered');
 
 const windowNow = new Date('2026-11-16T12:00:00.000Z');
 assert.equal(Math.round(serviceWindowHoursLeft('2026-11-16T10:00:00.000Z', windowNow)), 22);
