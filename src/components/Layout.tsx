@@ -24,7 +24,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       return 'compact';
     }
   });
-  const hasMobileList = ['/consulta-preco', '/metas', '/emprestimos', '/import'].includes(location.pathname) || location.pathname.includes('/estoque/');
+  // Metas usa sempre a linha resumida (com a meta editável), então não mostra o botão.
+  const hasMobileList = ['/consulta-preco', '/emprestimos', '/import'].includes(location.pathname) || location.pathname.includes('/estoque/');
 
   const toggleMobileListMode = () => {
     setMobileListMode(current => {

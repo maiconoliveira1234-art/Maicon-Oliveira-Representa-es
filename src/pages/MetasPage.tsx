@@ -8,8 +8,11 @@ import {
   CalendarDays,
   Loader2,
   CheckCircle2,
+  ChevronDown,
   AlertCircle,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   X
 } from 'lucide-react';
 import { Cliente, Produto, HistVenda } from '../types';
@@ -69,6 +72,8 @@ export function MetasPage() {
   }, [deadlineDate]);
   const [sortConfig, setSortConfig] = useState<{ key: string, direction: 'asc' | 'desc' } | null>({ key: 'cliente', direction: 'asc' });
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  // O resumo sempre abre recolhido: barra e cabeçalho bastam no dia a dia.
+  const [summaryOpen, setSummaryOpen] = useState(false);
 
   const resetAgendaVisitsToPending = async () => {
     try {
@@ -246,6 +251,12 @@ export function MetasPage() {
     }
   };
 
+  const commitMeta = (clienteId: string, current: number, raw: string) => {
+    const val = parseFloat(raw.replace(',', '.'));
+    const next = raw.trim() === '' ? 0 : val;
+    if (!isNaN(next) && next !== current) void handleUpdateMeta(clienteId, next);
+  };
+
   const handleClearAllMetas = async () => {
     try {
       setLoading(true);
@@ -311,7 +322,12 @@ export function MetasPage() {
     const realizadoTotal = faturadoTotal + openOrderWeights.total;
 
     const percentualAtual = metaTotal > 0 ? (realizadoTotal / metaTotal) * 100 : 0;
-    const esperadoPercent = totalDays > 0 ? (daysPassed / totalDays) * 100 : 0;
+    const esperadoPercent = totalDays > 0 ? Math.min(100, (daysPassed / totalDays) * 100) : 0;
+    const diasDecorridos = Math.min(totalDays, daysPassed);
+    // Dias restantes contando hoje; 0 depois do prazo final.
+    const diasRestantes = Math.max(0, Math.min(totalDays, differenceInDays(end, now) + 1));
+    const faltaMeta = Math.max(0, metaTotal - realizadoTotal);
+    const ritmoNecessario = diasRestantes > 0 ? faltaMeta / diasRestantes : faltaMeta;
     const projetadoHoje = metaTotal * (esperadoPercent / 100);
     const gapTotal = realizadoTotal - projetadoHoje;
 
@@ -364,6 +380,11 @@ export function MetasPage() {
       projetadoHoje,
       gapTotal,
       esperadoPercent,
+      totalDays,
+      diasDecorridos,
+      diasRestantes,
+      faltaMeta,
+      ritmoNecessario,
       tableData
     };
   }, [historico, clientes, produtosMap, openOrders, startDate, deadlineDate]);
@@ -423,7 +444,7 @@ export function MetasPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-100px)] space-y-3 pb-4">
+    <div data-mobile-density="compact" className="flex flex-col space-y-3 pb-4 md:h-[calc(100vh-100px)]">
       <PageHeader
         title="Gestão de Metas"
         subtitle={format(new Date(), 'MMMM yyyy', { locale: ptBR })}
@@ -436,61 +457,73 @@ export function MetasPage() {
         }
       />
 
-      {/* Executive Summary */}
+      {/* Executive Summary: cabeçalho + barra sempre visíveis; toque abre/fecha os detalhes */}
       <div className="w-full min-w-0 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm">
-        <div className="grid min-w-0 grid-cols-1 gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_270px]">
-          <div className="min-w-0 space-y-2">
-            <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-2 md:grid-cols-[repeat(2,minmax(0,1fr))]">
-              <ProgressBar label="Esperado" value={stats.esperadoPercent} tone="blue" />
-              <ProgressBar label="Atual" value={stats.percentualAtual} tone={stats.percentualAtual >= stats.esperadoPercent ? "green" : "orange"} />
+        <button
+          type="button"
+          onClick={() => setSummaryOpen(open => !open)}
+          aria-expanded={summaryOpen}
+          aria-controls="metas-resumo-detalhes"
+          className="block w-full p-3 text-left transition-colors hover:bg-neutral-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-500"
+        >
+          <GoalPace
+            realizado={stats.realizadoTotal}
+            pretendido={stats.projetadoHoje}
+            meta={stats.metaTotal}
+            percentualAtual={stats.percentualAtual}
+            esperadoPercent={stats.esperadoPercent}
+            gap={stats.gapTotal}
+            open={summaryOpen}
+          />
+        </button>
+
+        {summaryOpen && (
+          <div
+            id="metas-resumo-detalhes"
+            className="grid min-w-0 grid-cols-1 gap-3 border-t border-neutral-100 p-3 lg:grid-cols-[minmax(0,1fr)_270px]"
+          >
+            <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))]">
+              <SummaryMetric label="Faturado" value={formatKg(stats.faturadoTotal)} />
+              <SummaryMetric label="Em aberto" value={formatKg(stats.abertoTotal)} />
+              <SummaryMetric label="Falta p/ meta" value={formatKg(stats.faltaMeta)} />
+              <SummaryMetric
+                label="Ritmo necessário"
+                value={`${formatKg(stats.ritmoNecessario)}/dia`}
+                hint={stats.diasRestantes > 0 ? `${stats.diasRestantes} ${stats.diasRestantes === 1 ? 'dia restante' : 'dias restantes'}` : 'prazo encerrado'}
+              />
             </div>
 
-            <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-2 sm:grid-cols-[repeat(4,minmax(0,1fr))]">
-              <SummaryMetric label="Projetado" value={formatWeight(stats.projetadoHoje)} />
-              <SummaryMetric
-                label="Realizado"
-                value={formatWeight(stats.realizadoTotal)}
-                strong
-                title={`Faturado: ${formatWeight(stats.faturadoTotal)} | Em aberto: ${formatWeight(stats.abertoTotal)}`}
-              />
-              <SummaryMetric label="Meta" value={formatWeight(stats.metaTotal)} />
-              <div className={cn(
-                "min-w-0 overflow-hidden rounded-lg border px-3 py-2",
-                stats.gapTotal >= 0 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-red-200 bg-red-50 text-red-700"
-              )}>
-                <p className="block max-w-full truncate text-[11px] font-medium leading-none opacity-80">Gap</p>
-                <p className="mt-1.5 block max-w-full truncate whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-base">{formatWeight(stats.gapTotal)}</p>
+            <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-2 lg:w-[270px] lg:justify-self-end">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wide text-neutral-400">
+                <CalendarDays size={13} />
+                Janela
+                <span className="ml-auto font-semibold normal-case tracking-normal text-neutral-500 tabular-nums">
+                  Dia {stats.diasDecorridos} de {stats.totalDays}
+                </span>
+              </div>
+              <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-1.5">
+                <label className="block">
+                  <span className="sr-only">Inicio</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
+                    className="h-8 w-full rounded-md border border-neutral-200 bg-white px-1.5 text-xs font-bold text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-orange-500"
+                  />
+                </label>
+                <label className="block">
+                  <span className="sr-only">Prazo Final</span>
+                  <input
+                    type="date"
+                    value={deadlineDate}
+                    onChange={(e) => handleDeadlineDateChange(e.target.value)}
+                    className="h-8 w-full rounded-md border border-neutral-200 bg-white px-1.5 text-xs font-bold text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-orange-500"
+                  />
+                </label>
               </div>
             </div>
           </div>
-
-          <div className="min-w-0 rounded-lg border border-neutral-200 bg-neutral-50 p-2 lg:w-[270px] lg:justify-self-end">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wide text-neutral-400">
-              <CalendarDays size={13} />
-              Janela
-            </div>
-            <div className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-1.5">
-              <label className="block">
-                <span className="sr-only">Inicio</span>
-                <input 
-                  type="date" 
-                  value={startDate}
-                  onChange={(e) => handleStartDateChange(e.target.value)}
-                  className="h-7 w-full rounded-md border border-neutral-200 bg-white px-1.5 text-[10px] font-black text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-orange-500"
-                />
-              </label>
-              <label className="block">
-                <span className="sr-only">Prazo Final</span>
-                <input 
-                  type="date" 
-                  value={deadlineDate}
-                  onChange={(e) => handleDeadlineDateChange(e.target.value)}
-                  className="h-7 w-full rounded-md border border-neutral-200 bg-white px-1.5 text-[10px] font-black text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-orange-500"
-                />
-              </label>
-            </div>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Search and Filters */}
@@ -559,7 +592,7 @@ export function MetasPage() {
       )}
 
       {/* Spreadsheet Table */}
-      <div className="mobile-card-table bg-white rounded-lg border border-neutral-200 shadow-sm overflow-hidden overflow-y-auto flex-1 h-full min-h-0 p-2 md:p-0">
+      <div className="mobile-card-table bg-white rounded-lg border border-neutral-200 shadow-sm overflow-hidden p-2 md:min-h-0 md:flex-1 md:overflow-y-auto md:p-0">
         <table className="w-full text-left border-separate border-spacing-0">
           <thead className="sticky top-0 z-20">
             <tr className="bg-neutral-50 text-[10px] font-bold uppercase text-neutral-500">
@@ -614,15 +647,51 @@ export function MetasPage() {
                   <div className="mobile-compact-line">
                     <button onClick={() => navigate(`/cliente/${row.id}`, { state: { fromMetas: true } })} className="mobile-compact-primary text-left">{row.cliente}</button>
                     <span
-                      className="mobile-compact-value"
+                      className="shrink-0 whitespace-nowrap text-xs tabular-nums text-neutral-500"
                       title={`Faturado: ${row.faturado.toFixed(1)} kg | Em aberto: ${row.aberto.toFixed(1)} kg`}
                     >
-                      {row.vend.toFixed(0)} / {row.meta.toFixed(0)} kg
+                      <span className={cn('font-black', goalTone(row.vend, row.meta).text)}>{formatKg(row.vend, false)}</span>
+                      {' / '}
+                      <input
+                        key={`${row.id}-${row.meta}`}
+                        type="number"
+                        inputMode="decimal"
+                        aria-label={`Meta de ${row.cliente} em kg`}
+                        placeholder="—"
+                        defaultValue={row.meta || ''}
+                        onBlur={(e) => commitMeta(row.id, row.meta, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                        }}
+                        className="w-11 rounded border-b border-dashed border-neutral-300 bg-transparent px-0.5 text-right text-xs font-semibold tabular-nums text-neutral-700 outline-none placeholder:font-normal placeholder:text-neutral-400 focus:border-solid focus:border-orange-500 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      />
+                      {' kg'}
+                      {(savingId === row.id || saveStatus?.id === row.id) && (
+                        <span className="ml-1 inline-flex align-middle">
+                          {savingId === row.id ? (
+                            <Loader2 size={11} className="animate-spin text-orange-500" />
+                          ) : saveStatus?.success ? (
+                            <CheckCircle2 size={11} className="text-green-500" />
+                          ) : (
+                            <AlertCircle size={11} className="text-red-500" />
+                          )}
+                        </span>
+                      )}
                     </span>
                   </div>
+                  {row.meta > 0 && (
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-neutral-100" aria-hidden>
+                      <div
+                        className={cn('h-full rounded-full', goalTone(row.vend, row.meta).bar)}
+                        style={{ width: `${Math.min(100, (row.vend / row.meta) * 100)}%` }}
+                      />
+                    </div>
+                  )}
                   <div className="mobile-compact-line">
-                    <span className="mobile-compact-secondary">Ult. {row.ultPed} · Media {row.med6.toFixed(1)} kg · Intervalo {row.medDias} dias</span>
-                    <span className={cn('mobile-compact-value', row.gap <= 0 ? 'text-green-600' : 'text-red-500')}>{row.gap > 0 ? `Faltam ${row.gap}` : 'Meta atingida'}</span>
+                    <span className="mobile-compact-secondary">
+                      Últ. {row.ultPed}d · Ciclo {row.medDias || '—'}d · {formatKg(row.med6)}/mês
+                    </span>
+                    <NextOrderBadge gap={row.gap} />
                   </div>
                 </td>
                 <td data-label="Cliente" data-mobile-summary data-mobile-title className="px-3 py-3 border-r border-b border-neutral-100 font-bold text-neutral-800 text-[12px] sticky left-0 bg-white group-hover:bg-neutral-50 z-10 leading-tight">
@@ -716,31 +785,131 @@ export function MetasPage() {
   );
 }
 
-function ProgressBar({ label, value, tone }: { label: string; value: number; tone: 'blue' | 'green' | 'orange' }) {
-  const toneClasses = {
-    blue: 'bg-neutral-400',
-    green: 'bg-emerald-500',
-    orange: 'bg-orange-500'
-  };
+const kgFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+
+/** Peso inteiro em pt-BR ("6.718 kg"): casas decimais só atrapalham a leitura no celular. */
+function formatKg(value: number, withUnit = true) {
+  const text = kgFormatter.format(Math.round(value || 0));
+  return withUnit ? `${text} kg` : text;
+}
+
+function goalTone(vendido: number, meta: number) {
+  if (meta > 0 && vendido >= meta) return { text: 'text-emerald-700', bar: 'bg-emerald-500' };
+  if (vendido > 0) return { text: 'text-amber-700', bar: 'bg-amber-400' };
+  return { text: 'text-neutral-400', bar: 'bg-neutral-300' };
+}
+
+/** gap do ciclo de compra: positivo = dias de atraso; negativo = dias até o próximo pedido; null = sem histórico. */
+function NextOrderBadge({ gap }: { gap: number | null }) {
+  const base = 'shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums';
+  if (gap === null || gap === undefined) {
+    return <span className={cn(base, 'bg-neutral-100 text-neutral-500')}>Sem ciclo</span>;
+  }
+  if (gap > 0) {
+    return <span className={cn(base, 'bg-red-50 text-red-600 ring-1 ring-inset ring-red-100')}>Atrasado {gap}d</span>;
+  }
+  if (gap === 0) {
+    return <span className={cn(base, 'bg-orange-50 text-orange-700 ring-1 ring-inset ring-orange-100')}>Pedir hoje</span>;
+  }
+  return <span className={cn(base, 'bg-neutral-100 text-neutral-600')}>Próx. em {Math.abs(gap)}d</span>;
+}
+
+/** Barra única: o preenchimento é o realizado e o traço vertical marca o pretendido para hoje.
+ * Cada número aparece uma vez só: diferença no selo, pretendido na legenda da barra. */
+function GoalPace({
+  realizado,
+  pretendido,
+  meta,
+  percentualAtual,
+  esperadoPercent,
+  gap,
+  open
+}: {
+  realizado: number;
+  pretendido: number;
+  meta: number;
+  percentualAtual: number;
+  esperadoPercent: number;
+  gap: number;
+  open: boolean;
+}) {
+  const ahead = gap >= 0;
+  const hasMeta = meta > 0;
 
   return (
-    <div className="min-w-0 px-1 py-1">
-      <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <span className="min-w-0 truncate text-xs font-medium text-neutral-500">{label}</span>
-        <span className="shrink-0 text-sm font-semibold tabular-nums text-neutral-900">{value.toFixed(1)}%</span>
+    <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-medium text-neutral-500">Realizado no período</p>
+        <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-neutral-400">
+          {open ? 'Menos' : 'Detalhes'}
+          <ChevronDown size={14} className={cn('transition-transform duration-200', open && 'rotate-180')} />
+        </span>
       </div>
-      <div className="relative h-2 overflow-hidden rounded-full bg-neutral-100">
-        <div className={cn("absolute inset-y-0 left-0 rounded-full transition-all duration-500", toneClasses[tone])} style={{ width: `${Math.min(100, value)}%` }} />
+
+      <div className="mt-0.5 flex items-center justify-between gap-3">
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 leading-tight">
+          <span className="text-3xl font-black tracking-tight tabular-nums text-neutral-900">{formatKg(realizado, false)}</span>
+          <span className="text-sm font-semibold text-neutral-500 tabular-nums">
+            {hasMeta ? `/ ${formatKg(meta)}` : 'kg'}
+          </span>
+        </p>
+        {hasMeta && (
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ring-1 ring-inset',
+              ahead ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-red-50 text-red-700 ring-red-200'
+            )}
+            title={ahead ? 'À frente do pretendido para hoje' : 'Abaixo do pretendido para hoje'}
+          >
+            {ahead ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
+            {ahead ? '+' : '−'}{formatKg(Math.abs(gap))}
+          </span>
+        )}
       </div>
+
+      {hasMeta ? (
+        <>
+          <div
+            className="relative mt-3 h-3 rounded-full bg-neutral-100"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(percentualAtual)}
+            aria-label="Realizado em relação à meta"
+          >
+            <div
+              className={cn('absolute inset-y-0 left-0 rounded-full transition-all duration-500', ahead ? 'bg-emerald-500' : 'bg-orange-500')}
+              style={{ width: `${Math.min(100, percentualAtual)}%` }}
+            />
+            <div
+              className="absolute -top-1 -bottom-1 w-0.5 -translate-x-1/2 rounded-full bg-neutral-800"
+              style={{ left: `${Math.min(100, esperadoPercent)}%` }}
+              aria-hidden
+            />
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className={cn('font-bold', ahead ? 'text-emerald-700' : 'text-orange-700')}>
+              {percentualAtual.toFixed(0)}% da meta
+            </span>
+            <span className="flex items-center gap-1 text-neutral-500">
+              <span className="inline-block h-2.5 w-0.5 rounded-full bg-neutral-800" aria-hidden />
+              Pretendido hoje: <span className="font-semibold text-neutral-700">{formatKg(pretendido)}</span>
+            </span>
+          </div>
+        </>
+      ) : (
+        <p className="mt-2 text-xs text-neutral-500">Defina as metas dos clientes para acompanhar o ritmo.</p>
+      )}
     </div>
   );
 }
 
-function SummaryMetric({ label, value, strong = false, title }: { label: string; value: string; strong?: boolean; title?: string }) {
+function SummaryMetric({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div title={title} className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white px-3 py-2">
+    <div className="min-w-0 overflow-hidden rounded-lg border border-neutral-200 bg-white px-3 py-2">
       <p className="block max-w-full truncate text-[11px] font-medium leading-none text-neutral-500">{label}</p>
-      <p className={cn("mt-1.5 block max-w-full truncate whitespace-nowrap text-sm font-semibold leading-tight tabular-nums sm:text-base", strong ? "text-orange-600" : "text-neutral-900")}>{value}</p>
+      <p className="mt-1.5 block max-w-full truncate whitespace-nowrap text-base font-bold leading-tight tabular-nums text-neutral-900">{value}</p>
+      {hint && <p className="mt-0.5 truncate text-[10px] text-neutral-400 tabular-nums">{hint}</p>}
     </div>
   );
 }
