@@ -2464,7 +2464,9 @@ export function OrderPage() {
                         <p className="font-bold text-orange-600">
                           {formatCurrency(calcularPrecoComDesconto(produto.custo_und, getValorUnitario(produto, consultaFaixa)))}
                         </p>
-                        <p className="text-[10px] text-neutral-400 font-bold uppercase">Por Unidade</p>
+                        {produto.sugestao > 0 && (
+                          <p className="text-[10px] text-neutral-400 font-bold uppercase">{formatCurrency(produto.sugestao)}</p>
+                        )}
                       </div>
                     </button>
                   );
