@@ -5,7 +5,7 @@
 import { copyFileSync } from 'node:fs';
 
 const copies = [
-  ['supabase/functions/_shared/llm.ts', 'llm.ts', ['whatsapp-cloud-audio-transcribe', 'whatsapp-suggest', 'whatsapp-order-analyze']],
+  ['supabase/functions/_shared/llm.ts', 'llm.ts', ['whatsapp-cloud-audio-transcribe', 'whatsapp-suggest', 'whatsapp-order-analyze', 'whatsapp-aviso-voz']],
   ['src/lib/productMatch.ts', 'productMatch.ts', ['whatsapp-order-analyze', 'whatsapp-learning-review']],
 ];
 for (const [source, file, targets] of copies) {

@@ -26,6 +26,7 @@ const TASK_LABELS: Record<string, string> = {
   pdf: 'Leitura de PDFs',
   pedido: 'Análise de pedidos',
   estilo: 'Perfil de estilo',
+  voz: 'Avisos de voz',
   teste: 'Teste de conexão',
 };
 

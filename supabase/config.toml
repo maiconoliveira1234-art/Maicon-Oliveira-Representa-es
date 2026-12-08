@@ -2,3 +2,8 @@
 # OAuth callback validates one-use state + PKCE + Google ID token and owner email.
 # Sync endpoint requires a server-only random credential; tables deny client access.
 verify_jwt = false
+
+[functions.whatsapp-aviso-voz]
+# Called by a database trigger through pg_net with the cron token (whatsapp_audio_cron), which the code
+# checks; the cron token is not a JWT, so the gateway JWT check is off.
+verify_jwt = false
