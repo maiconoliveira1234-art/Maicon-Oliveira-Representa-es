@@ -5,6 +5,15 @@ export interface PaymentRule {
 }
 
 export const MINIMUM_ORDER_VALUE = 900;
+/** Pagamento antes do faturamento: no Adimax Pro é a forma "Pix Antecipado" (não existe à vista). */
+export const PAGAMENTO_ANTECIPADO = 'Pix Antecipado';
+/** Nome antigo da mesma condição, ainda gravado em rascunhos antigos. */
+const ANTECIPADO_LEGADO = 'À Vista';
+
+export function normalizarPrazo(prazo?: string | null): string {
+  return prazo === ANTECIPADO_LEGADO ? PAGAMENTO_ANTECIPADO : (prazo || '');
+}
+export const ehAntecipado = (prazo?: string | null) => normalizarPrazo(prazo) === PAGAMENTO_ANTECIPADO;
 export const MINIMUM_INSTALLMENT_VALUE = 450;
 
 export const PAYMENT_RULES: PaymentRule[] = [
@@ -24,7 +33,7 @@ export const PAYMENT_RULES: PaymentRule[] = [
 
 export function getAvailableTerms(totalValue: number): string[] {
   if (!Number.isFinite(totalValue) || totalValue < MINIMUM_ORDER_VALUE) return [];
-  const available: string[] = ['À Vista'];
+  const available: string[] = [PAGAMENTO_ANTECIPADO];
   const maxDay = PAYMENT_RULES.reduce(
     (max, rule) => totalValue >= rule.valorMinimo ? Math.max(max, rule.prazoFinal) : max,
     0,

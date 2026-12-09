@@ -21,6 +21,7 @@ const suficiente = avaliarLimiteCredito(2000, saldo, '01 Boleto (14)');
 assert.equal(suficiente.situacao, 'suficiente');
 
 assert.equal(avaliarLimiteCredito(9000, saldo, 'À Vista').situacao, 'avista');
+assert.equal(avaliarLimiteCredito(9000, saldo, 'Pix Antecipado').situacao, 'avista');
 assert.equal(avaliarLimiteCredito(0, saldo, '01 Boleto (14)').situacao, 'sem_valor');
 assert.equal(avaliarLimiteCredito(3500.01, saldo, '01 Boleto (14)').excesso, 0.01);
 assert.equal(avaliarLimiteCredito(3500, saldo, '01 Boleto (14)').excesso, 0);

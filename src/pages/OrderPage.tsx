@@ -44,7 +44,7 @@ import {
 } from '../lib/calculations';
 import { cn, formatCurrency, formatWeight } from '../lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
-import { getAvailableTerms, MINIMUM_ORDER_VALUE, MINIMUM_INSTALLMENT_VALUE } from '../lib/paymentTerms';
+import { ehAntecipado, getAvailableTerms, normalizarPrazo, MINIMUM_ORDER_VALUE, MINIMUM_INSTALLMENT_VALUE, PAGAMENTO_ANTECIPADO } from '../lib/paymentTerms';
 import { parseISO, differenceInDays, startOfWeek, addWeeks, addDays, format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -549,7 +549,7 @@ export function OrderPage() {
                   tipo_operacao: 'VENDA'
                 }));
               }
-              if (savedData.prazo) setSelectedPrazo(savedData.prazo);
+              if (savedData.prazo) setSelectedPrazo(normalizarPrazo(savedData.prazo));
               if (savedData.obs) setObservacoes(savedData.obs);
               if (savedData.startedAt) {
                 setStartedAt(savedData.startedAt);
@@ -981,7 +981,7 @@ export function OrderPage() {
   }, [itens.length]);
 
   const installmentDetails = useMemo(() => {
-    if (!selectedPrazo || selectedPrazo === 'À Vista') {
+    if (!selectedPrazo || ehAntecipado(selectedPrazo)) {
       return {
         numBoletos: 1,
         valorBoleto: valorTotal,
@@ -1039,7 +1039,7 @@ export function OrderPage() {
 
     // O orçamento pode ser compartilhado mesmo com crédito insuficiente,
     // mas somente após aviso explícito. Buscar saldo atualizado antes de gerar.
-    if (selectedPrazo !== 'À Vista') {
+    if (!ehAntecipado(selectedPrazo)) {
       if (!entidadeCreditoId || creditoCadastroStatus !== 'ready') {
         if (!window.confirm('ATENÇÃO: não foi possível verificar o limite de crédito deste cliente. Deseja gerar o orçamento mesmo sem conferência financeira?')) return;
       } else {
@@ -1389,9 +1389,9 @@ export function OrderPage() {
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: '11px', fontWeight: 600, color: '#525252' }}>Condição:</span>
-                      <span style={{ fontSize: '11px', fontWeight: 900, color: '#171717' }}>{selectedPrazo || 'À Vista'}</span>
+                      <span style={{ fontSize: '11px', fontWeight: 900, color: '#171717' }}>{selectedPrazo || PAGAMENTO_ANTECIPADO}</span>
                     </div>
-                    {selectedPrazo && selectedPrazo !== 'À Vista' && (
+                    {selectedPrazo && !ehAntecipado(selectedPrazo) && (
                       <>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontSize: '11px', fontWeight: 600, color: '#525252' }}>Valor por Boleto:</span>
@@ -1498,7 +1498,7 @@ export function OrderPage() {
               </div>
             </div>
 
-            {selectedPrazo && selectedPrazo !== 'À Vista' && (
+            {selectedPrazo && !ehAntecipado(selectedPrazo) && (
               <motion.div 
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1768,7 +1768,7 @@ export function OrderPage() {
                     </div>
                   </div>
 
-                  {selectedPrazo && selectedPrazo !== 'À Vista' && (
+                  {selectedPrazo && !ehAntecipado(selectedPrazo) && (
                     <motion.div
                       initial={{ opacity: 0, y: -6 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -2271,7 +2271,7 @@ export function OrderPage() {
                                       <span className="text-[10px] font-bold text-[#525252]">Condição:</span>
                                       <span className="text-[10px] font-black text-[#171717]">{selectedPrazo}</span>
                                     </div>
-                                    {selectedPrazo && selectedPrazo !== 'À Vista' && (
+                                    {selectedPrazo && !ehAntecipado(selectedPrazo) && (
                                       <>
                                         <div className="flex justify-between">
                                           <span className="text-[10px] font-bold text-[#525252]">Valor por Boleto:</span>

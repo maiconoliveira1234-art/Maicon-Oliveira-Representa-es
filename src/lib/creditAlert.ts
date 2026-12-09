@@ -1,3 +1,5 @@
+import { ehAntecipado } from './paymentTerms';
+
 export type SaldoCredito = {
   limite: number;
   disponivel_oficial: number;
@@ -25,7 +27,7 @@ export function avaliarLimiteCredito(
   const excessoCentavos = Math.max(0, valorCentavos - Math.round(projetado * 100));
   const situacao = valorCentavos <= 0
     ? 'sem_valor'
-    : prazo === 'À Vista'
+    : ehAntecipado(prazo)
       ? 'avista'
       : excessoCentavos > 0
         ? 'insuficiente'

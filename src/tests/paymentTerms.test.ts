@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { getAvailableTerms } from '../lib/paymentTerms';
+import { ehAntecipado, getAvailableTerms, normalizarPrazo } from '../lib/paymentTerms';
 
 for (const value of [0, -1, 700, 899.99, NaN, Infinity]) {
   assert.deepEqual(getAvailableTerms(value), [], `Pedido inválido: ${value}`);
 }
 assert.deepEqual(getAvailableTerms(900), [
-  'À Vista', '01 Boleto (07)', '01 Boleto (14)', '02 Boletos (07-14)',
+  'Pix Antecipado', '01 Boleto (07)', '01 Boleto (14)', '02 Boletos (07-14)',
 ]);
 assert(!getAvailableTerms(1050).includes('03 Boletos (07-14-21)'));
 assert(!getAvailableTerms(1349.99).includes('03 Boletos (07-14-21)'));
@@ -19,7 +19,7 @@ assert(!getAvailableTerms(2499.99).includes('04 Boletos (21-28-35-42)'));
 for (const [value, lastDay] of [[900, 14], [1050, 21], [1400, 28], [1800, 35],
   [2500, 42], [3800, 49], [5000, 56], [8000, 63], [13000, 70],
   [17000, 77], [20000, 84], [25000, 91], [55000, 91]]) {
-  for (const term of getAvailableTerms(value).filter(term => term !== 'À Vista')) {
+  for (const term of getAvailableTerms(value).filter(term => term !== 'Pix Antecipado')) {
     const [, count, days] = term.match(/^(\d+) Boletos? \((.+)\)$/)!;
     const sequence = days.split('-').map(Number);
     assert.equal(sequence.length, Number(count));
@@ -29,3 +29,10 @@ for (const [value, lastDay] of [[900, 14], [1050, 21], [1400, 28], [1800, 35],
   }
 }
 console.log('Regras de pagamento: mínimos, limites por faixa e intervalos validados.');
+
+// Rascunhos antigos gravados como "À Vista" passam a ser Pix Antecipado (no Adimax Pro não há à vista).
+assert.equal(normalizarPrazo('À Vista'), 'Pix Antecipado');
+assert.equal(normalizarPrazo('02 Boletos (07-14)'), '02 Boletos (07-14)');
+assert.equal(ehAntecipado('À Vista'), true);
+assert.equal(ehAntecipado('Pix Antecipado'), true);
+assert.equal(ehAntecipado('01 Boleto (07)'), false);
