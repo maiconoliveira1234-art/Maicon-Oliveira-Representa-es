@@ -37,6 +37,7 @@ import { DIAGNOSTICS } from '../lib/diagnostics';
 import { calcularPrecoComDesconto, getFaixaEfetiva, getValorUnitario } from '../lib/calculations';
 import { hasPendingOpenOrderSync } from '../lib/openOrderSales';
 import { readDraftCampaigns, withDraftCampaigns, localDraftIsNewer } from '../lib/orderDraftCampaigns';
+import { maiorFaixa, tabelaDoAcordo, type Campanha } from '../lib/campaignEngine';
 import { 
   ExportReportModal, 
   StockReportColumnId, 
@@ -83,6 +84,14 @@ export function StockCountPage() {
   const [estoqueMap, setEstoqueMap] = useState<Record<string, number>>({});
   const [pedidoMap, setPedidoMap] = useState<Record<string, number>>({});
   const [manualFaixa, setManualFaixa] = useState<PrecoFaixa | null>(null);
+  const [campanhasAtivas, setCampanhasAtivas] = useState<Campanha[]>([]);
+  useEffect(() => {
+    let active = true;
+    supabase.from('campanhas_comerciais').select('*').eq('status', 'ativa').then(({ data, error }) => {
+      if (active && !error) setCampanhasAtivas((data || []) as Campanha[]);
+    });
+    return () => { active = false; };
+  }, []);
   const [nonVendaItems, setNonVendaItems] = useState<Array<{ produto_id: string, quantidade: number, tipo_operacao: 'BONIFICACAO_COMERCIAL' | 'MERCHANDISING' }>>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -788,8 +797,14 @@ export function StockCountPage() {
     }, 0);
   }, [historico, produtosMap, produtos]);
 
+  // Tabela liberada por acordo com o cliente (sem peso mínimo, até o limite de pedidos).
+  const faixaAcordo = useMemo(
+    () => tabelaDoAcordo(campanhasAtivas, clienteId, historico)?.faixa ?? null,
+    [campanhasAtivas, clienteId, historico]
+  );
+
   const totalValorPedido = useMemo(() => {
-    const faixa = getFaixaEfetiva(totalPesoPedido, pesoRecompra28Dias, manualFaixa);
+    const faixa = manualFaixa || maiorFaixa(getFaixaEfetiva(totalPesoPedido, pesoRecompra28Dias, null), faixaAcordo) as PrecoFaixa;
     return Object.entries(pedidoMap).reduce((total, [produtoId, quantity]) => {
       const produto = produtosMap[produtoId];
       const qty = Number(quantity) || 0;
@@ -797,7 +812,7 @@ export function StockCountPage() {
       const unitPrice = calcularPrecoComDesconto(produto.custo_und, getValorUnitario(produto, faixa));
       return total + (unitPrice * qty * (produto.quant_embalagem || 1));
     }, 0);
-  }, [pedidoMap, produtosMap, totalPesoPedido, pesoRecompra28Dias, manualFaixa]);
+  }, [pedidoMap, produtosMap, totalPesoPedido, pesoRecompra28Dias, manualFaixa, faixaAcordo]);
 
   const buildPedidoItemsList = () => {
     const itemsList: Array<{ produto_id: string, quantidade: number, tipo_operacao: string }> = [];

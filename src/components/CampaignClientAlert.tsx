@@ -30,8 +30,8 @@ export function CampaignClientAlert({ cliente, historico, produtos, iconOnly = f
       h.faturamento && new Date(h.faturamento) >= limite &&
       (!h.vendas || !/bonifica|merchand/i.test(h.vendas))
     );
-    return campanhasParaHistorico(campanhas, comprasRecentes, produtos);
-  }, [campanhas, historico, produtos]);
+    return campanhasParaHistorico(campanhas, comprasRecentes, produtos, cliente.id, historico);
+  }, [campanhas, historico, produtos, cliente.id]);
 
   const phone = String(cliente.telefone || '').replace(/\D/g, '');
   const dest = phone.length >= 10 && phone.length <= 11 ? '55' + phone : phone;
@@ -72,7 +72,7 @@ export function CampaignClientAlert({ cliente, historico, produtos, iconOnly = f
       )}
       {elegiveis.map(c => <div key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-3">
         <div className="min-w-0 flex-1"><p className="text-sm font-bold text-neutral-900">{c.titulo}</p>
-          <p className="text-xs text-neutral-500">Válida até {new Date(c.fim + 'T12:00:00').toLocaleDateString('pt-BR')}</p>
+          {c.fim && <p className="text-xs text-neutral-500">Válida até {new Date(c.fim + 'T12:00:00').toLocaleDateString('pt-BR')}</p>}
         </div>
         {canSend ? <a href={whatsappLink(c)} target="_blank" rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 rounded-lg bg-green-600 px-3 py-2 text-xs font-bold text-white">

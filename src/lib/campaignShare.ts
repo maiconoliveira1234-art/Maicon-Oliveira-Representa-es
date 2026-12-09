@@ -3,7 +3,7 @@
 // A tabela de cada SKU é a maior entre a escolhida e a que o próprio pedido mínimo da campanha garante.
 import type { Produto } from '../types';
 import {
-  campanhaAtiva, descontoValido, modalidadeDesconto,
+  campanhaAtiva, descontoValido, modalidadeDesconto, regraValida,
   type Campanha, type OportunidadeCampanha, type RegraCampanha,
 } from './campaignEngine';
 import { calcularPrecoDeCampanha } from './campaignPricing';
@@ -110,6 +110,8 @@ export type OpcoesMensagem = {
   faixa: Faixa;
   nomeCliente?: string;
   agora?: Date;
+  /** Pedidos que o cliente já fez dentro do acordo (campanha com limite de pedidos). */
+  pedidosUsados?: number;
 };
 export type MensagemCampanha = { texto: string; avisos: string[] };
 
@@ -120,9 +122,22 @@ export function mensagemCampanha(campanha: Campanha, produtos: Produto[], opcoes
   const avisos: string[] = [];
   if (!campanhaAtiva(campanha, agora)) avisos.push('Campanha fora da vigência ou não ativa.');
   const varias = (campanha.regras || []).length > 1;
+  // A tabela liberada pela própria campanha vale também para os preços das demais condições.
+  const faixaBase = (campanha.regras || []).reduce<Faixa>(
+    (f, r) => r.tipo === 'tabela' && regraValida(r) ? maiorFaixa(f, r.faixa!) : f, opcoes.faixa);
+  const limite = Math.floor(Number(campanha.limite_pedidos)) > 0 ? Math.floor(Number(campanha.limite_pedidos)) : null;
+  const restantes = limite === null ? null : Math.max(0, limite - Math.max(0, Math.floor(Number(opcoes.pedidosUsados) || 0)));
+  if (restantes === 0) avisos.push('O cliente já fez todos os pedidos do acordo.');
 
   const blocos = (campanha.regras || []).map((r, i) => {
     const rotulo = varias ? `Condição ${i + 1} — ` : '';
+    if (r.tipo === 'tabela') {
+      if (!regraValida(r)) { avisos.push(`${rotulo}Tabela liberada não definida.`); return ''; }
+      const quando = restantes === null ? 'os seus pedidos saem'
+        : restantes === 1 ? 'o seu próximo pedido sai' : `os seus próximos ${restantes} pedidos saem`;
+      return [...(varias ? [`*Condição ${i + 1}*`] : []),
+        `*Como funciona:* ${quando} na ${rotuloFaixa(r.faixa!)}, sem peso mínimo.`].join('\n');
+    }
     const grupo = participantesDaRegra(r, produtos);
     if (r.pendencias_importacao?.length) avisos.push(`${rotulo}Há SKUs do encarte ainda não conferidos.`);
     if (!grupo.length) {
@@ -146,7 +161,7 @@ export function mensagemCampanha(campanha: Campanha, produtos: Produto[], opcoes
     for (const p of grupo) {
       const embalagens = embalagensNecessarias(r, p);
       if (!embalagens) { semPreco.push(p.produto); continue; }
-      const faixa = maiorFaixa(opcoes.faixa, faixaPorPeso(embalagens * (Number(p.peso_embalagem) || 0)));
+      const faixa = maiorFaixa(faixaBase, faixaPorPeso(embalagens * (Number(p.peso_embalagem) || 0)));
       const unidadeTabela = precoNaFaixa(p, faixa).unidade;
       if (unidadeTabela <= 0) { semPreco.push(p.produto); continue; }
       const unidades = embalagens * qtd(p);
@@ -243,13 +258,13 @@ export function mensagemCampanha(campanha: Campanha, produtos: Produto[], opcoes
   const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
   const nome = (opcoes.nomeCliente || '').trim();
   const validade = campanha.inicio && campanha.inicio > hoje
-    ? `Válida de ${data(campanha.inicio)} a ${data(campanha.fim)}.`
+    ? (campanha.fim ? `Válida de ${data(campanha.inicio)} a ${data(campanha.fim)}.` : `Válida a partir de ${data(campanha.inicio)}.`)
     : campanha.fim ? `Válida até ${data(campanha.fim)}.` : '';
   const observacoes = (campanha.descricao || '').trim();
 
   const texto = [
     `${saudacao}${nome ? ', ' + nome : ''}! Tudo bem?`,
-    'Tenho uma campanha que vale a pena para a sua loja:',
+    campanha.cliente_id ? 'Segue a condição especial que combinamos para a sua loja:' : 'Tenho uma campanha que vale a pena para a sua loja:',
     '',
     `*${(campanha.titulo || '').trim()}*`,
     validade,

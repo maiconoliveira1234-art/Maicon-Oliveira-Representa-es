@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.101.1';
 import { generate } from './llm.ts';
-import { descreverTabela, hojeSaoPaulo, normalizarDesconto, precoNaFaixa, tabelaDoCliente } from './priceTable.ts';
+import { acordoDeTabela, descreverTabela, hojeSaoPaulo, normalizarDesconto, precoNaFaixa, tabelaDoCliente, type CampanhaAcordo } from './priceTable.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -34,7 +34,7 @@ type Product = {
   sugestao:number|null; peso_embalagem:number|null; quant_embalagem:number|null;
 };
 type Sale = {
-  faturamento:string|null; numero_pedido_erp:string|null; produtos:string|null; qtd:number|null;
+  faturamento:string|null; numero_pedido_erp:string|null; pedido_id?:string|null; produtos:string|null; qtd:number|null;
   'r$_total':number|null; tabela:string|null; vendas:string|null; xdt:number|null; produto_id:string|null;
 };
 type Stock = { produto_id:string; quantidade_atual:number|null; ultima_contagem:string|null };
@@ -260,10 +260,19 @@ Deno.serve(async (req:Request) => {
       loadCorrections(db, 60),
     ]).catch((e) => { console.warn('style lookup failed', e); return null; });
 
+    // Acordo de tabela do cliente é complementar: falha na consulta não bloqueia a sugestão.
+    const campaignsPromise = db.from('campanhas_comerciais')
+      .select('id, titulo, status, inicio, fim, cliente_id, limite_pedidos, regras')
+      .eq('status', 'ativa').eq('cliente_id', message.cliente_id)
+      .then(({ data, error }) => {
+        if (error) { console.warn('campaign lookup failed', error.message); return [] as CampanhaAcordo[]; }
+        return (data || []) as CampanhaAcordo[];
+      }, (e: unknown) => { console.warn('campaign lookup failed', e); return [] as CampanhaAcordo[]; });
+
     const [clientResult, salesResult, rulesResult, productsResult, stockResult] = await Promise.all([
       db.from('clientes').select('cliente, contato, cidade, bairro, flex_saldo, ativo').eq('id', message.cliente_id).maybeSingle(),
       db.from('hist_vendas')
-        .select('faturamento, numero_pedido_erp, produtos, qtd, r$_total, tabela, vendas, xdt, produto_id')
+        .select('faturamento, numero_pedido_erp, pedido_id, produtos, qtd, r$_total, tabela, vendas, xdt, produto_id')
         .eq('cliente_id', message.cliente_id).order('faturamento', { ascending:false }).limit(400),
       db.from('whatsapp_ai_regras')
         .select('titulo, categoria, regra, prioridade, escopo_tipo, escopo_valor, cliente_id, valido_de, valido_ate')
@@ -289,7 +298,8 @@ Deno.serve(async (req:Request) => {
     const latestDate = saleLines.find(s => s.faturamento)?.faturamento || null;
     const daysSinceLast = latestDate ? Math.max(0, Math.round((Date.parse(hoje + 'T00:00:00Z') - Date.parse(latestDate.slice(0,10) + 'T00:00:00Z')) / 86400000)) : null;
     // Tabela que a IA usa para informar preço: ativa, senão a última que o cliente teve, senão livre.
-    const tabela = tabelaDoCliente(sales, products, hoje);
+    const acordo = acordoDeTabela(await campaignsPromise, message.cliente_id, sales, hoje);
+    const tabela = tabelaDoCliente(sales, products, hoje, acordo);
     const availableTier = tabela.faixa;
 
     const contextText = contextMessages.map((m,i) => `${i+1}. [${m.recebida_em}] ${msgText(m)}`).join('\n');

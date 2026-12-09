@@ -30,4 +30,5 @@ jobs:
       - run: npx tsx src/tests/stockCountDraft.test.ts
       - run: npx tsx src/tests/openOrderDeletionSafety.test.ts
       - run: npx tsx src/tests/whatsappPriceTable.test.ts
+      - run: npx tsx src/tests/campaignClientAgreement.test.ts
       - run: npm run build

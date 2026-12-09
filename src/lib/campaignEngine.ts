@@ -1,6 +1,11 @@
 import type { Produto } from '../types';
+import {
+  acordoDeTabela, campanhaValeParaCliente, ehFaixa, hojeSaoPaulo,
+  type AcordoTabela, type Faixa, type VendaPedido,
+} from '../../supabase/functions/whatsapp-suggest/priceTable.ts';
 
-export type TipoBeneficio = 'bonificacao' | 'desconto';
+/** tabela = libera a faixa de preço para o pedido inteiro, sem peso mínimo. */
+export type TipoBeneficio = 'bonificacao' | 'desconto' | 'tabela';
 /** Descontos monetários e preço final são valores por embalagem comercial. */
 export type ModalidadeDesconto = 'adicional_percentual' | 'absoluto_percentual' | 'valor' | 'preco_final';
 export type RegraCampanha = {
@@ -19,6 +24,8 @@ export type RegraCampanha = {
   desconto_modalidade?: ModalidadeDesconto; // sem campo: regra antiga de desconto adicional
   desconto_valor?: number;
   preco_final?: number;
+  /** Só no tipo tabela: faixa liberada (200kg a 4000kg). */
+  faixa?: Faixa;
 };
 export type Campanha = {
   id: string;
@@ -26,9 +33,14 @@ export type Campanha = {
   descricao: string;
   status: 'rascunho' | 'ativa' | 'pausada' | 'encerrada';
   inicio: string;
-  fim: string;
+  /** Opcional só quando há limite de pedidos. */
+  fim: string | null;
   imagem_data: string | null;
   regras: RegraCampanha[];
+  /** Campanha exclusiva deste cliente; vazio = todos os clientes. */
+  cliente_id?: string | null;
+  /** Encerra para o cliente depois deste número de pedidos desde o início. */
+  limite_pedidos?: number | null;
   created_at?: string;
 };
 export type ItemVendaCampanha = { produto_id?: string; quantidade?: number; tipo_operacao?: string };
@@ -66,9 +78,36 @@ export function descricaoDesconto(r: RegraCampanha): string {
   }
 }
 
+const diaLocal = (d: Date) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+const temLimite = (c: Campanha) => Math.floor(Number(c.limite_pedidos)) > 0;
+
 export function campanhaAtiva(c: Campanha, hoje = new Date()): boolean {
-  const dia = [hoje.getFullYear(), String(hoje.getMonth() + 1).padStart(2, '0'), String(hoje.getDate()).padStart(2, '0')].join('-');
-  return c.status === 'ativa' && !!c.inicio && !!c.fim && c.inicio <= dia && c.fim >= dia;
+  const dia = diaLocal(hoje);
+  return c.status === 'ativa' && !!c.inicio && c.inicio <= dia && (c.fim ? c.fim >= dia : temLimite(c));
+}
+
+export function regraValida(r: RegraCampanha): boolean {
+  return r.tipo === 'tabela' ? ehFaixa(r.faixa) && r.faixa !== 'livre' : true;
+}
+
+/** Campanhas que valem hoje para o cliente: gerais ou dele, sem o limite de pedidos esgotado. */
+export function campanhasDoCliente(
+  campanhas: Campanha[],
+  clienteId: string | null | undefined,
+  historico: VendaPedido[],
+  hoje = hojeSaoPaulo(),
+): Campanha[] {
+  return campanhas.filter(c => campanhaValeParaCliente(c, clienteId, historico, hoje));
+}
+
+/** Tabela liberada por acordo para o cliente hoje (a maior, se houver mais de uma). */
+export function tabelaDoAcordo(
+  campanhas: Campanha[],
+  clienteId: string | null | undefined,
+  historico: VendaPedido[],
+  hoje = hojeSaoPaulo(),
+): AcordoTabela | null {
+  return acordoDeTabela(campanhas, clienteId, historico, hoje);
 }
 
 export function produtoNaRegra(p: Produto, r: RegraCampanha): boolean {
@@ -88,6 +127,8 @@ export function avaliarCampanhas(
   for (const campanha of campanhas) {
     if (!campanhaAtiva(campanha, hoje)) continue;
     for (const regra of campanha.regras || []) {
+      // A tabela liberada é aplicada direto na faixa do pedido, sem aprovação item a item.
+      if (regra.tipo === 'tabela') continue;
       const minimo = Number(regra.minimo);
       if (!Number.isFinite(minimo) || minimo <= 0) continue;
       const elegiveis = vendas.filter(i => {
@@ -128,7 +169,17 @@ export function campanhasParaHistorico(
   campanhas: Campanha[],
   historico: { produto_id?: string }[],
   produtos: Produto[],
+  clienteId?: string | null,
+  pedidos: VendaPedido[] = [],
 ): Campanha[] {
   const comprados = new Set(historico.map(h => h.produto_id).filter(Boolean));
-  return campanhas.filter(c => campanhaAtiva(c) && c.regras?.some(r => produtos.some(p => comprados.has(p.id) && produtoNaRegra(p, r))));
+  return campanhas.filter(c => {
+    if (!campanhaAtiva(c) || !campanhaValeParaCliente(c, clienteId, pedidos, hojeSaoPaulo())) return false;
+    // Campanha exclusiva do cliente aparece sempre; as gerais, pelo que ele já compra.
+    if (c.cliente_id) return true;
+    return c.regras?.some(r => r.tipo === 'tabela' || produtos.some(p => comprados.has(p.id) && produtoNaRegra(p, r)));
+  });
 }
+
+export { usoDoLimite, hojeSaoPaulo, ORDEM_FAIXAS, maiorFaixa } from '../../supabase/functions/whatsapp-suggest/priceTable.ts';
+export type { AcordoTabela, Faixa, VendaPedido } from '../../supabase/functions/whatsapp-suggest/priceTable.ts';

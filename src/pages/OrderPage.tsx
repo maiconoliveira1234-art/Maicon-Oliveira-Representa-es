@@ -54,7 +54,7 @@ import { useDataManager } from '../lib/dataManager';
 import { StockCountSkeleton } from '../components/ui/Skeleton';
 import { logDiagnostic } from '../lib/diagnostics';
 import { formatFlexRate, getFlexRateForDate } from '../lib/flexRules';
-import { avaliarCampanhas, type Campanha } from '../lib/campaignEngine';
+import { avaliarCampanhas, campanhasDoCliente, maiorFaixa, tabelaDoAcordo, type Campanha } from '../lib/campaignEngine';
 import { calcularPrecoDeCampanha } from '../lib/campaignPricing';
 import { readDraftCampaigns, withDraftCampaigns } from '../lib/orderDraftCampaigns';
 import { registrarPreco } from '../lib/orderDraftPricing';
@@ -317,10 +317,22 @@ export function OrderPage() {
     return pesoTotalItensVenda(itens, new Map(produtos.map(p => [p.id, p])));
   }, [itens, produtos]);
 
-  const currentFaixa = getFaixaEfetiva(pesoTotal, pesoConquistado, null);
+  // Campanhas gerais e as exclusivas deste cliente, enquanto houver pedidos no limite do acordo.
+  const campanhasCliente = useMemo(
+    () => campanhasDoCliente(campanhasAtivas, clienteId, historicoCliente),
+    [campanhasAtivas, clienteId, historicoCliente]
+  );
+  const acordoTabela = useMemo(
+    () => tabelaDoAcordo(campanhasCliente, clienteId, historicoCliente),
+    [campanhasCliente, clienteId, historicoCliente]
+  );
+  const faixaPorPeso = getFaixaEfetiva(pesoTotal, pesoConquistado, null);
+  // O acordo libera a tabela sem peso mínimo, mas nunca piora a faixa que o peso já garante.
+  const currentFaixa = maiorFaixa(faixaPorPeso, acordoTabela?.faixa) as PrecoFaixa;
+  const acordoAplicado = !!acordoTabela && currentFaixa !== faixaPorPeso;
 
   const oportunidadesCampanha = useMemo(
-    () => avaliarCampanhas(campanhasAtivas, itens, produtos), [campanhasAtivas, itens, produtos]
+    () => avaliarCampanhas(campanhasCliente, itens, produtos), [campanhasCliente, itens, produtos]
   );
   const campanhasAtingidas = useMemo(() => new Set(oportunidadesCampanha.filter(o => o.elegivel).map(o => o.campanha.id)).size, [oportunidadesCampanha]);
   const beneficiosAprovados = useMemo(
@@ -1633,7 +1645,7 @@ export function OrderPage() {
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-wide text-orange-600">Detalhes da campanha</p>
                     <h3 className="text-lg font-black text-neutral-900">{campanha.titulo}</h3>
-                    <p className="text-xs text-neutral-500">Válida de {campanha.inicio.split('-').reverse().join('/')} até {campanha.fim.split('-').reverse().join('/')}</p>
+                    <p className="text-xs text-neutral-500">Válida de {campanha.inicio.split('-').reverse().join('/')}{campanha.fim ? ` até ${campanha.fim.split('-').reverse().join('/')}` : ''}</p>
                   </div>
                   <button type="button" aria-label="Fechar campanha" onClick={() => setSelectedCampaignRuleId(null)} className="rounded-lg p-2 bg-neutral-100"><X size={20}/></button>
                 </div>
@@ -1967,7 +1979,13 @@ export function OrderPage() {
               <p className="mt-0.5 truncate text-xs font-semibold tabular-nums leading-tight min-[375px]:text-[13px] sm:text-base">{formatNumeroRodape(pesoTotal)}</p>
             </div>
             <div className="min-w-0 border-l border-white/20 px-0.5 text-center">
-              <p className="text-[10px] font-medium leading-tight text-white/60 sm:text-[11px]">Faixa<span className="hidden sm:inline"> (kg)</span></p>
+              {acordoAplicado && acordoTabela ? (
+                <p className="truncate text-[10px] font-semibold leading-tight text-amber-300 sm:text-[11px]" title={acordoTabela.titulo}>
+                  Acordo{acordoTabela.limite ? ` ${Math.min(acordoTabela.usados + 1, acordoTabela.limite)}/${acordoTabela.limite}` : ''}
+                </p>
+              ) : (
+                <p className="text-[10px] font-medium leading-tight text-white/60 sm:text-[11px]">Faixa<span className="hidden sm:inline"> (kg)</span></p>
+              )}
               <p className="mt-0.5 truncate text-xs font-semibold tabular-nums leading-tight min-[375px]:text-[13px] sm:text-base">{currentFaixa.replace(/\s*kg$/i, '')}</p>
             </div>
             <div className="min-w-0 border-l border-white/20 px-0.5 text-center">

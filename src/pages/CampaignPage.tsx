@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Megaphone, Plus, Trash2, Sparkles, ImageUp, CheckCircle2, AlertTriangle, Pause, Pencil, Send, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useDataManager } from '../lib/dataManager';
-import type { Campanha, RegraCampanha } from '../lib/campaignEngine';
-import { campanhaAtiva, descontoValido, descricaoDesconto, modalidadeDesconto, type ModalidadeDesconto } from '../lib/campaignEngine';
+import type { Campanha, Faixa, RegraCampanha } from '../lib/campaignEngine';
+import { campanhaAtiva, descontoValido, descricaoDesconto, hojeSaoPaulo, modalidadeDesconto, regraValida, usoDoLimite, ORDEM_FAIXAS, type ModalidadeDesconto } from '../lib/campaignEngine';
+import { CampaignClientPicker } from '../components/campaigns/CampaignClientPicker';
 import { CampaignSkuSearch } from '../components/campaigns/CampaignSkuSearch';
 import { CampaignSkuMultiSearch } from '../components/campaigns/CampaignSkuMultiSearch';
 import { CampaignShareSheet } from '../components/campaigns/CampaignShareSheet';
@@ -23,6 +24,9 @@ const blankCampaign = (): Campanha => ({
   id: crypto.randomUUID(), titulo: '', descricao: '', status: 'rascunho',
   inicio: today(), fim: today(), imagem_data: null, regras: [blankRule()],
 });
+const FAIXAS_LIBERAVEIS = ORDEM_FAIXAS.filter(f => f !== 'livre');
+const rotuloTabela = (f?: string | null) => f ? 'Tabela ' + f.replace('kg', ' kg') : 'Tabela';
+const dataBr = (iso?: string | null) => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '';
 const normalize = (v: string) => (v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const inputClass = 'w-full rounded-xl border border-neutral-200 bg-white p-2.5 text-sm outline-none focus:border-orange-500';
 const labelClass = 'block space-y-1 text-xs font-semibold text-neutral-700';
@@ -30,7 +34,7 @@ const labelClass = 'block space-y-1 text-xs font-semibold text-neutral-700';
 const actionButton = 'flex h-10 w-10 items-center justify-center gap-1 rounded-lg border text-xs font-bold sm:h-auto sm:w-auto sm:px-3 sm:py-2';
 
 export function CampaignPage() {
-  const { produtos } = useDataManager();
+  const { produtos, clientes, clientCache } = useDataManager();
   const [campanhas, setCampanhas] = useState<Campanha[]>([]);
   const [form, setForm] = useState<Campanha | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,7 +45,11 @@ export function CampaignPage() {
   const [sharing, setSharing] = useState<Campanha | null>(null);
   const closeSharing = useCallback(() => setSharing(null), []);
   const familias = useMemo(() => [...new Set(produtos.map(p => p.familia).filter(Boolean))].sort(), [produtos]);
-  const visible = useMemo(() => campanhas.filter(c => normalize(c.titulo).includes(normalize(filter))), [campanhas, filter]);
+  const nomeCliente = useMemo(() => new Map(clientes.map(c => [c.id, c.cliente])), [clientes]);
+  const visible = useMemo(() => campanhas.filter(c =>
+    normalize(c.titulo + ' ' + (c.cliente_id ? nomeCliente.get(c.cliente_id) || '' : '')).includes(normalize(filter))
+  ), [campanhas, filter, nomeCliente]);
+  const usoAcordo = (c: Campanha) => usoDoLimite(c, c.cliente_id ? clientCache[c.cliente_id]?.historico || [] : [], hojeSaoPaulo());
 
   const load = async () => {
     const { data, error } = await supabase.from('campanhas_comerciais').select('*').order('created_at', { ascending: false });
@@ -135,9 +143,17 @@ export function CampaignPage() {
 
   const validate = (c: Campanha, activate: boolean): string => {
     if (!c.titulo.trim()) return 'Informe o nome da campanha.';
-    if (!c.inicio || !c.fim || c.inicio > c.fim) return 'Verifique o período da campanha.';
+    const limite = c.limite_pedidos;
+    if (limite != null && (!Number.isInteger(Number(limite)) || Number(limite) < 1 || Number(limite) > 99))
+      return 'Limite de pedidos deve ser um número inteiro de 1 a 99.';
+    if (limite != null && !c.cliente_id) return 'Limite de pedidos só vale para campanha de um cliente.';
+    if (!c.inicio || (!c.fim && limite == null) || (!!c.fim && c.inicio > c.fim)) return 'Verifique o período da campanha.';
     if (!c.regras.length) return 'Adicione pelo menos uma regra.';
     for (const r of c.regras) {
+      if (r.tipo === 'tabela') {
+        if (!regraValida(r)) return 'Escolha a tabela liberada.';
+        continue;
+      }
       if (!r.produto_ids?.length && !r.familia) return 'Selecione um ou mais produtos ou uma família em cada regra.';
       if (activate && (r.pendencias_importacao?.length || 0) > 0)
         return 'Confira os SKUs não localizados no encarte e confirme a revisão antes de ativar.';
@@ -149,7 +165,7 @@ export function CampaignPage() {
       if (r.tipo === 'desconto' && !descontoValido(r))
         return 'Informe desconto válido: percentual de 0 a 100% ou valor em reais maior que zero.';
     }
-    if (activate && c.fim < today()) return 'Não é possível ativar campanha com validade encerrada.';
+    if (activate && c.fim && c.fim < today()) return 'Não é possível ativar campanha com validade encerrada.';
     return '';
   };
 
@@ -161,7 +177,9 @@ export function CampaignPage() {
     const payload = {
       id: form.id, titulo: form.titulo.trim(), descricao: form.descricao,
       status: activate ? 'ativa' : form.status,
-      inicio: form.inicio, fim: form.fim, imagem_data: form.imagem_data, regras: form.regras,
+      inicio: form.inicio, fim: form.fim || null, imagem_data: form.imagem_data, regras: form.regras,
+      cliente_id: form.cliente_id || null,
+      limite_pedidos: form.cliente_id && form.limite_pedidos != null ? Number(form.limite_pedidos) : null,
     };
     const { error } = await supabase.from('campanhas_comerciais').upsert(payload, { onConflict: 'id' });
     setBusy(false);
@@ -194,8 +212,19 @@ export function CampaignPage() {
             <label className={labelClass}>Situação<select className={inputClass} value={form.status} onChange={e => setForm({ ...form, status: e.target.value as Campanha['status'] })}>
               <option value="rascunho">Rascunho</option><option value="ativa">Ativa</option><option value="pausada">Pausada</option><option value="encerrada">Encerrada</option>
             </select></label>
+            <div className={labelClass}><span>Cliente</span>
+              <CampaignClientPicker clientes={clientes} value={form.cliente_id}
+                onChange={id => setForm({ ...form, cliente_id: id, limite_pedidos: id ? form.limite_pedidos ?? null : null })}/></div>
+            {form.cliente_id && <label className={labelClass}>Limite de pedidos<input type="number" inputMode="numeric" min="1" max="99" step="1" className={inputClass}
+              value={form.limite_pedidos ?? ''} placeholder="Sem limite"
+              onChange={e => {
+                const limite = e.target.value === '' ? null : Number(e.target.value);
+                // Acordo por pedidos não herda o fim padrão de hoje, que o encerraria amanhã.
+                const fim = limite != null && form.limite_pedidos == null && form.fim === form.inicio ? null : form.fim;
+                setForm({ ...form, limite_pedidos: limite, fim });
+              }}/></label>}
             <label className={labelClass}>Início<input type="date" className={inputClass} value={form.inicio} onChange={e => setForm({ ...form, inicio: e.target.value })}/></label>
-            <label className={labelClass}>Fim<input type="date" className={inputClass} value={form.fim} onChange={e => setForm({ ...form, fim: e.target.value })}/></label>
+            <label className={labelClass}>{form.cliente_id && form.limite_pedidos != null ? 'Fim (opcional)' : 'Fim'}<input type="date" className={inputClass} value={form.fim || ''} onChange={e => setForm({ ...form, fim: e.target.value || null })}/></label>
           </div>
           <label className={labelClass}>Observações e restrições<textarea className={inputClass} rows={3} value={form.descricao} onChange={e => setForm({ ...form, descricao: e.target.value })}/></label>
           <div className="space-y-2 rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-3">
@@ -213,9 +242,19 @@ export function CampaignPage() {
                 <div className="flex items-center justify-between"><span className="text-xs font-black">Regra {i + 1}</span>
                   <button aria-label="Excluir regra" onClick={() => removeRule(r.id)} className="text-red-600"><Trash2 size={16}/></button></div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className={labelClass}>Benefício<select className={inputClass} value={r.tipo} onChange={e => changeRule(r.id, { tipo: e.target.value as RegraCampanha['tipo'] })}>
+                  <label className={labelClass}>Benefício<select className={inputClass} value={r.tipo} onChange={e => {
+                    const tipo = e.target.value as RegraCampanha['tipo'];
+                    changeRule(r.id, tipo === 'tabela' ? { tipo, faixa: r.faixa || '500kg' } : { tipo });
+                  }}>
                     <option value="bonificacao">Bonificação via FX (sem consumir Flex)</option><option value="desconto">Desconto / preço promocional</option>
+                    <option value="tabela">Tabela liberada (sem peso mínimo)</option>
                   </select></label>
+                  {r.tipo === 'tabela' ? (
+                    <label className={labelClass}>Tabela liberada<select className={inputClass} value={r.faixa || ''} onChange={e => changeRule(r.id, { faixa: e.target.value as Faixa })}>
+                      {!r.faixa && <option value="">Escolher</option>}
+                      {FAIXAS_LIBERAVEIS.map(f => <option key={f} value={f}>{rotuloTabela(f)}</option>)}
+                    </select></label>
+                  ) : (<>
                   <label className={labelClass}>Quantidade mínima<input className={inputClass} type="number" min="1" step="1" value={r.minimo} onChange={e => changeRule(r.id, { minimo: Number(e.target.value) })}/></label>
                   <label className={labelClass}>Unidade do mínimo<select className={inputClass} value={r.unidade || 'embalagens'} onChange={e => changeRule(r.id, { unidade: e.target.value as RegraCampanha['unidade'] })}><option value="embalagens">Embalagens / caixas do pedido</option><option value="unidades">Unidades / sacos individuais</option><option value="kg">Peso líquido (kg)</option></select></label>
                   <label className={labelClass}>Família participante (opcional)<select className={inputClass} value={r.familia} onChange={e => changeRule(r.id, { familia: e.target.value, produto_ids: [] })}>
@@ -302,6 +341,7 @@ export function CampaignPage() {
                       {descontoValido(r) && <p className="text-xs font-semibold text-orange-800">{descricaoDesconto(r)}</p>}
                     </div>
                   )}
+                  </>)}
                 </div>
               </div>
             ))}
@@ -318,7 +358,12 @@ export function CampaignPage() {
           {visible.map(c => <article key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-neutral-200 bg-white p-4">
             {c.imagem_data ? <img className="h-16 w-16 rounded-lg border object-cover" alt="Encarte" src={c.imagem_data}/> : <Megaphone className="text-orange-500"/>}
             <div className="min-w-0 flex-1"><h2 className="font-black">{c.titulo}</h2>
-              <p className="text-xs text-neutral-500">{c.inicio} até {c.fim} · {c.regras?.length || 0} regras · {campanhaAtiva(c) ? 'Vigente' : c.status}</p></div>
+              {c.cliente_id && <p className="truncate text-xs font-bold text-orange-700">{nomeCliente.get(c.cliente_id) || 'Cliente não encontrado'}{(() => {
+                const uso = usoAcordo(c);
+                return uso.limite ? ` · ${uso.usados} de ${uso.limite} pedidos` : '';
+              })()}</p>}
+              <p className="text-xs text-neutral-500">{c.fim ? `${dataBr(c.inicio)} até ${dataBr(c.fim)}` : `Desde ${dataBr(c.inicio)}`} · {c.regras?.length || 0} regras · {
+                c.cliente_id && usoAcordo(c).esgotado ? 'Concluída' : campanhaAtiva(c) ? 'Vigente' : c.status}</p></div>
             <div className="flex w-full justify-end gap-2 sm:w-auto">
               <button onClick={() => setSharing(c)} aria-label="WhatsApp" title="Compartilhar no WhatsApp" className={actionButton + ' border-green-200 text-green-700'}><Send size={16}/><span className="hidden sm:inline">WhatsApp</span></button>
               <button onClick={() => { setForm(c); setError(''); }} aria-label="Editar" title="Editar" className={actionButton}><Pencil size={16}/><span className="hidden sm:inline">Editar</span></button>

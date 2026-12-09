@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Copy, ImageUp, Loader2, Search, Send, X } from 'lucide-react';
 import type { Cliente, Produto } from '../../types';
-import type { Campanha } from '../../lib/campaignEngine';
+import { tabelaDoAcordo, usoDoLimite, type Campanha } from '../../lib/campaignEngine';
+import { supabase } from '../../lib/supabase';
 import { FAIXAS, hojeSaoPaulo, mensagemCampanha, rotuloFaixa, tabelaDoCliente, type Faixa } from '../../lib/campaignShare';
 import { matchesQuery, normalizeBrPhone } from '../../lib/whatsappUi';
 import { formatPersonName } from '../../lib/personName';
@@ -23,6 +24,7 @@ export function CampaignShareSheet({ campanha, produtos, onClose }: {
   const [busca, setBusca] = useState('');
   const [cliente, setCliente] = useState<Cliente | null>(null);
   const [faixa, setFaixa] = useState<Faixa>('livre');
+  const [pedidosUsados, setPedidosUsados] = useState(0);
   const [carregandoTabela, setCarregandoTabela] = useState(false);
   const [texto, setTexto] = useState('');
   const [copiado, setCopiado] = useState(false);
@@ -32,8 +34,9 @@ export function CampaignShareSheet({ campanha, produtos, onClose }: {
 
   const resultado = useMemo(() => mensagemCampanha(campanha, produtos, {
     faixa,
+    pedidosUsados,
     nomeCliente: cliente?.contato ? formatPersonName(cliente.contato).split(' ')[0] : '',
-  }), [campanha, produtos, faixa, cliente]);
+  }), [campanha, produtos, faixa, cliente, pedidosUsados]);
   // Só substitui o texto editado quando a mensagem gerada realmente muda (cliente, tabela, campanha).
   useEffect(() => {
     if (resultado.texto === ultimoGerado.current) return;
@@ -54,19 +57,33 @@ export function CampaignShareSheet({ campanha, produtos, onClose }: {
     pedidoTabela.current = c.id;
     setCarregandoTabela(true);
     try {
-      const detalhes = await loadClientDetails(c.id, false, true);
+      const [detalhes, campanhasAtivas] = await Promise.all([
+        loadClientDetails(c.id, false, true),
+        supabase.from('campanhas_comerciais').select('*').eq('status', 'ativa')
+          .then(({ data, error }) => error ? [] : (data || []) as Campanha[]),
+      ]);
       if (pedidoTabela.current !== c.id) return;
-      const vendas = (detalhes?.historico || []).map(h => ({
+      const historico = detalhes?.historico || [];
+      const vendas = historico.map(h => ({
         faturamento: h.faturamento, produto_id: h.produto_id, produtos: h.produtos, qtd: h.qtd,
       }));
-      setFaixa(tabelaDoCliente(vendas, produtos, hojeSaoPaulo()).faixa);
+      const hoje = hojeSaoPaulo();
+      const acordo = tabelaDoAcordo(campanhasAtivas, c.id, historico, hoje);
+      setFaixa(tabelaDoCliente(vendas, produtos, hoje, acordo).faixa);
+      setPedidosUsados(usoDoLimite(campanha, historico, hoje).usados);
     } catch {
       if (pedidoTabela.current === c.id) setErro('Não foi possível consultar a tabela do cliente. Confira a tabela antes de enviar.');
     } finally {
       if (pedidoTabela.current === c.id) setCarregandoTabela(false);
     }
   };
-  const limparCliente = () => { pedidoTabela.current = ''; setCliente(null); setCarregandoTabela(false); setErro(''); };
+  const limparCliente = () => { pedidoTabela.current = ''; setCliente(null); setCarregandoTabela(false); setErro(''); setPedidosUsados(0); };
+  // Campanha exclusiva: já abre com o cliente do acordo.
+  const clienteDaCampanha = campanha.cliente_id ? clientes.find(c => c.id === campanha.cliente_id) : undefined;
+  useEffect(() => {
+    if (clienteDaCampanha) void escolherCliente(clienteDaCampanha);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clienteDaCampanha?.id]);
 
   const telefone = cliente ? normalizeBrPhone(cliente.telefone) : null;
   const link = (telefone ? `https://wa.me/${telefone}` : 'https://wa.me/') + '?text=' + encodeURIComponent(texto.trim());
