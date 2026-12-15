@@ -29,12 +29,20 @@ export const DEFAULT_SELECTED_COLUMNS: StockReportColumnId[] = STOCK_REPORT_COLU
   .filter(col => col.defaultSelected)
   .map(col => col.id);
 
+/** 'desktop' = PDF A4 para computador; 'mobile' = PDF otimizado para celular. */
+export type StockReportFormat = 'desktop' | 'mobile';
+
 interface ExportReportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (selectedColumns: StockReportColumnId[]) => void;
+  onConfirm: (selectedColumns: StockReportColumnId[], format: StockReportFormat) => void;
   isGenerating?: boolean;
 }
+
+const REPORT_FORMAT_OPTIONS: { id: StockReportFormat; label: string }[] = [
+  { id: 'desktop', label: 'Computador' },
+  { id: 'mobile', label: 'Celular' },
+];
 
 export function ExportReportModal({
   isOpen,
@@ -43,11 +51,13 @@ export function ExportReportModal({
   isGenerating = false
 }: ExportReportModalProps) {
   const [selectedCols, setSelectedCols] = useState<StockReportColumnId[]>(DEFAULT_SELECTED_COLUMNS);
+  const [selectedFormat, setSelectedFormat] = useState<StockReportFormat | null>(null);
 
   // Reset to strict defaults whenever the modal opens
   useEffect(() => {
     if (isOpen) {
       setSelectedCols(DEFAULT_SELECTED_COLUMNS);
+      setSelectedFormat(null);
     }
   }, [isOpen]);
 
@@ -80,7 +90,8 @@ export function ExportReportModal({
       alert('Selecione ao menos uma coluna para incluir no relatório.');
       return;
     }
-    onConfirm(selectedCols);
+    if (!selectedFormat) return;
+    onConfirm(selectedCols, selectedFormat);
   };
 
   return (
@@ -125,6 +136,31 @@ export function ExportReportModal({
 
           {/* Body: Columns Selection */}
           <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-2">
+            <span className="block pb-1 px-1 text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+              Visualizar em
+            </span>
+            <div className="grid grid-cols-2 gap-2 pb-2">
+              {REPORT_FORMAT_OPTIONS.map(option => {
+                const active = selectedFormat === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    id={`export-format-option-${option.id}`}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedFormat(option.id)}
+                    className={`min-h-[48px] rounded-xl border text-sm font-black transition-all ${
+                      active
+                        ? 'bg-orange-600 border-orange-600 text-white shadow-xs'
+                        : 'bg-white border-neutral-200 text-neutral-700 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex items-center justify-between pb-1 px-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
                 Colunas disponíveis ({selectedCols.length}/{STOCK_REPORT_COLUMNS.length})
@@ -200,7 +236,7 @@ export function ExportReportModal({
               id="export-report-confirm-btn"
               type="button"
               onClick={handleConfirm}
-              disabled={isGenerating || selectedCols.length === 0}
+              disabled={isGenerating || selectedCols.length === 0 || !selectedFormat}
               className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 active:scale-98 text-white font-black text-xs sm:text-sm shadow-md shadow-orange-600/20 transition-all flex items-center gap-2 disabled:opacity-50 min-h-[42px]"
             >
               <Share2 size={16} />

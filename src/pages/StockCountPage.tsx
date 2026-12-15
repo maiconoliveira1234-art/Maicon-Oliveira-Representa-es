@@ -40,9 +40,10 @@ import { readDraftCampaigns, withDraftCampaigns, localDraftIsNewer } from '../li
 import { maiorFaixa, tabelaDoAcordo, type Campanha } from '../lib/campaignEngine';
 import { 
   ExportReportModal, 
-  StockReportColumnId, 
-  DEFAULT_SELECTED_COLUMNS, 
-  STOCK_REPORT_COLUMNS 
+  StockReportColumnId,
+  StockReportFormat,
+  DEFAULT_SELECTED_COLUMNS,
+  STOCK_REPORT_COLUMNS
 } from '../components/stock/ExportReportModal';
 
 const DEBUG_STOCK = DIAGNOSTICS.DEBUG_STOCK; // Centralized flag for stock counting screen
@@ -111,6 +112,10 @@ export function StockCountPage() {
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [selectedReportColumns, setSelectedReportColumns] = useState<StockReportColumnId[]>(DEFAULT_SELECTED_COLUMNS);
+  const [selectedReportFormat, setSelectedReportFormat] = useState<StockReportFormat>('desktop');
+  const isMobileReport = selectedReportFormat === 'mobile';
+  const reportPageWidth = isMobileReport ? 420 : 800;
+  const reportPageHeight = isMobileReport ? 800 : 1130;
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const exportRef = useRef<HTMLDivElement>(null);
   const countedGraceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -980,14 +985,15 @@ export function StockCountPage() {
     setIsExportModalOpen(true);
   };
 
-  const handleConfirmExportReport = async (chosenColumns: StockReportColumnId[]) => {
+  const handleConfirmExportReport = async (chosenColumns: StockReportColumnId[], format: StockReportFormat) => {
     setSelectedReportColumns(chosenColumns);
+    setSelectedReportFormat(format);
     setIsGeneratingPDF(true);
 
-    // Give React a tick to update the hidden DOM with the chosen columns
+    // Give React a tick to update the hidden DOM with the chosen columns and format
     setTimeout(async () => {
       try {
-        await executePDFExport();
+        await executePDFExport(format);
         setIsExportModalOpen(false);
       } catch (err) {
         console.error('Erro ao exportar PDF:', err);
@@ -998,9 +1004,73 @@ export function StockCountPage() {
     }, 150);
   };
 
-  const executePDFExport = async () => {
+  /** Versão do relatório para celular: um cartão por produto, com texto grande e uma coluna. */
+  const renderMobileReportCards = (
+    items: (typeof processedItems)[number][],
+    activeCols: StockReportColumnId[]
+  ) => (
+    <div style={{ display: 'flex', flexDirection: 'column' }}>
+      {items.map((item, idx) => {
+        const currentStock = estoqueMap[item.produto_id] ?? 0;
+        const isZeroStock = currentStock === 0;
+        const ultEstoque = item.ultima_contagem_valor + item.qtd_ultimo_pedido;
+        const venda = ultEstoque - currentStock;
+
+        const fields: { key: string; label: string; value: number; color: string }[] = [];
+        activeCols.forEach((colId) => {
+          switch (colId) {
+            case 'ult_contagem':
+              fields.push({ key: colId, label: 'Últ. contagem', value: item.ultima_contagem_valor, color: '#525252' });
+              break;
+            case 'ult_pedido':
+              fields.push({ key: colId, label: `Últ. pedido (${diasDesdeUltimoPedidoGlobal}d)`, value: item.qtd_ultimo_pedido, color: '#525252' });
+              break;
+            case 'ult_estoque':
+              fields.push({ key: colId, label: 'Últ. estoque', value: ultEstoque, color: '#171717' });
+              break;
+            case 'contagem_atual':
+              fields.push({ key: colId, label: 'Contagem atual', value: currentStock, color: '#171717' });
+              break;
+            case 'venda':
+              fields.push({ key: colId, label: 'Venda', value: venda, color: venda !== 0 ? '#dc2626' : '#a3a3a3' });
+              break;
+            default:
+              break;
+          }
+        });
+
+        return (
+          <div
+            key={item.produto_id}
+            style={{ padding: '10px 6px', borderBottom: '1px solid #f0f0f0', backgroundColor: idx % 2 === 0 ? '#ffffff' : '#f9fafb' }}
+          >
+            {activeCols.includes('produto') && (
+              <div style={{ fontSize: '16px', lineHeight: '20px', fontWeight: isZeroStock ? 900 : 700, color: isZeroStock ? '#dc2626' : '#171717', wordBreak: 'break-word' }}>
+                {item.produto_nome}
+              </div>
+            )}
+            {fields.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: '5px' }}>
+                {fields.map(field => (
+                  <span key={field.key} style={{ fontSize: '13px', color: '#737373' }}>
+                    {field.label}:{' '}
+                    <strong style={{ fontSize: '15px', fontWeight: 900, color: field.color }}>{field.value}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const executePDFExport = async (format: StockReportFormat = 'desktop') => {
     if (!exportRef.current) return;
-    
+    const mobile = format === 'mobile';
+    const captureWidth = mobile ? 420 : 800;
+    const captureHeight = mobile ? 800 : 1130;
+
     try {
       if (document.fonts) {
         try {
@@ -1012,11 +1082,10 @@ export function StockCountPage() {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await new Promise(resolve => setTimeout(resolve, 350));
 
-      const pdf = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
+      // Desktop: A4 em mm. Celular: página em px com proporção de tela de celular.
+      const pdf = mobile
+        ? new jsPDF({ orientation: 'portrait', unit: 'px', format: [captureWidth, captureHeight] })
+        : new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
 
       const pages = exportRef.current?.querySelectorAll('.pdf-page');
       await waitForReportImages(exportRef.current);
@@ -1030,29 +1099,32 @@ export function StockCountPage() {
           allowTaint: true,
           logging: false,
           backgroundColor: '#ffffff',
-          windowWidth: 800,
-          windowHeight: 1130,
+          windowWidth: captureWidth,
+          windowHeight: captureHeight,
           scrollX: 0,
           scrollY: 0,
           x: 0,
           y: 0,
-          width: 800,
-          height: 1130
+          width: captureWidth,
+          height: captureHeight
         });
-        
+
         const imgData = canvas.toDataURL('image/jpeg', 0.90);
-        
+
         if (i > 0) pdf.addPage();
-        
-        // A4 is 210mm x 297mm
-        const imgWidth = 210;
-        const imgHeight = (canvas.height * imgWidth) / canvas.width;
-        
-        pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, Math.min(imgHeight, 297));
+
+        if (mobile) {
+          pdf.addImage(imgData, 'JPEG', 0, 0, captureWidth, Math.min((canvas.height * captureWidth) / canvas.width, captureHeight));
+        } else {
+          // A4 is 210mm x 297mm
+          const imgWidth = 210;
+          const imgHeight = (canvas.height * imgWidth) / canvas.width;
+          pdf.addImage(imgData, 'JPEG', 0, 0, imgWidth, Math.min(imgHeight, 297));
+        }
       }
 
       const pdfBlob = pdf.output('blob');
-      const fileName = `contagem-${cliente?.cliente || 'cliente'}-${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
+      const fileName = `contagem-${cliente?.cliente || 'cliente'}${mobile ? '-celular' : ''}-${new Date().toLocaleDateString().replace(/\//g, '-')}.pdf`;
       const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
       // sharing logic
@@ -1989,18 +2061,18 @@ export function StockCountPage() {
   style={{ 
     position: 'fixed', 
     left: '-9999px', 
-    top: '0px', 
-    width: '800px', 
-    color: '#171717', 
+    top: '0px',
+    width: `${reportPageWidth}px`,
+    color: '#171717',
     backgroundColor: '#ffffff',
     zIndex: -999,
     pointerEvents: 'none' 
   }}
 >
   {(() => {
-    // Balanced pagination
-    const p1Limit = 22;
-    const pInterLimit = 26;
+    // Balanced pagination (celular: cartões maiores, menos itens por página)
+    const p1Limit = isMobileReport ? 5 : 22;
+    const pInterLimit = isMobileReport ? 8 : 26;
 
     const chunks: (typeof processedItems)[] = [];
     const total = processedItems.length;
@@ -2043,13 +2115,13 @@ export function StockCountPage() {
       <div 
         key={pageIdx}
         className="pdf-page"
-        style={{ 
-          width: '800px', 
-          minHeight: '1130px', 
-          height: '1130px', 
-          boxSizing: 'border-box', 
+        style={{
+          width: `${reportPageWidth}px`,
+          minHeight: `${reportPageHeight}px`,
+          height: `${reportPageHeight}px`,
+          boxSizing: 'border-box',
           overflow: 'hidden',
-          padding: '36px 40px',
+          padding: isMobileReport ? '20px 18px' : '36px 40px',
           fontFamily: 'Arial, sans-serif', 
           backgroundColor: '#ffffff', 
           color: '#171717',
@@ -2084,7 +2156,7 @@ export function StockCountPage() {
 
         {/* Client Info (Only on first page) */}
         {pageIdx === 0 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '18px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: isMobileReport ? '1fr' : '1fr 1fr', gap: isMobileReport ? '10px' : '16px', marginBottom: '18px' }}>
             <div style={{ padding: '12px 14px', borderRadius: '10px', border: '1px solid #e5e5e5', backgroundColor: '#fcfcfc', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
                 <span style={{ display: 'block', fontSize: '9px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#8c8c8c', marginBottom: '3px' }}>Cliente</span>
@@ -2110,6 +2182,8 @@ export function StockCountPage() {
             const activeReportColumns = STOCK_REPORT_COLUMNS
               .map(col => col.id)
               .filter(colId => selectedReportColumns.includes(colId));
+
+            if (isMobileReport) return renderMobileReportCards(chunk, activeReportColumns);
 
             return (
               <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
