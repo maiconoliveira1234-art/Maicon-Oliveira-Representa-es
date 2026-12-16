@@ -15,6 +15,14 @@ function norm(s:string):string {
  .replace(/\bADULTO\b/g," AD ")
  .replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ");
 }
+// Linha objetiva que a análise põe na observação quando algum item é produto inativo.
+const LINHA_INATIVOS=/\s*Produtos? inativos? no cadastro:.*$/s;
+function observacaoComInativos(base:unknown,nomes:string[]):string{
+  const limpa=String(base||"").replace(LINHA_INATIVOS,"").trim();
+  if(!nomes.length) return limpa.slice(0,2000);
+  const linha=`${nomes.length>1?"Produtos inativos no cadastro":"Produto inativo no cadastro"}: ${nomes.join("; ")}. Retirar do pedido.`;
+  return [limpa.slice(0,Math.max(0,2000-linha.length-1)),linha].filter(Boolean).join(" ");
+}
 Deno.serve(async req=>{
   if(req.method!=="POST") return respond({error:"method_not_allowed"},405);
   // This endpoint is internal to the webhook. No public JWT or client calls permitted.
@@ -108,10 +116,11 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
       descricao:x.descricao.slice(0,300),quantidade:Number(x.quantidade),
       unidade:String(x.unidade||"un").slice(0,40),embalagem:x.embalagem?String(x.embalagem).slice(0,80):null
     }));
-    // Fetch all active products rather than relying on a single 1000-row default page.
+    // Fetch every product, active or not, rather than relying on a single 1000-row default page.
+    // Inactive products are recognized too, so the reviewer is told and can remove them from the order.
     const products:any[]=[];
     for(let from=0;from<10000;from+=1000){
-      const {data,error}=await db.from("produtos").select("id,produto,peso_embalagem,quant_embalagem").eq("ativo",true).order("id").range(from,from+999);
+      const {data,error}=await db.from("produtos").select("id,produto,peso_embalagem,quant_embalagem,ativo").order("id").range(from,from+999);
       if(error) throw error;
       products.push(...(data||[]));
       if((data||[]).length<1000) break;
@@ -135,7 +144,13 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
         else purchased.set(sale.produto_id,{orders:1,last:String(sale.faturamento||"")});
       }
     }
-    const activeById=new Map(products.map((p:any)=>[p.id,p]));
+    const productById=new Map(products.map((p:any)=>[p.id,p]));
+    const ativoById=new Map(products.map((p:any)=>[p.id,p.ativo!==false]));
+    const inativosPorId=new Map(products.filter((p:any)=>p.ativo===false).map((p:any)=>[p.id,p.produto]));
+    // Every candidate tells the panel whether it can still be ordered.
+    const comStatus=(lista:any[])=>lista.map((c:any)=>({...c,ativo:ativoById.get(c.id)!==false}));
+    const nomesInativos=(lista:any[])=>[...new Set(lista
+      .map((i:any)=>inativosPorId.get(String(i?.produto_id||i?.sugestao_produto_id||""))).filter(Boolean) as string[])];
     // Approved dictionary terms: global ones describe the catalog too; a client's own nicknames
     // only read that client's messages.
     const {data:termRows,error:termError}=await db.from("whatsapp_dicionario_termos")
@@ -165,8 +180,8 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
         const others=search(x.descricao).candidatos.filter((c:any)=>c.id!==exact.id);
         const hist=purchased.get(exact.id);
         return {
-          ...x,candidatos:[{id:exact.id,produto:exact.produto,score:999,
-            historico_compras:hist?{ocorrencias:hist.orders,ultima_compra:hist.last}:null},...others].slice(0,5),
+          ...x,candidatos:comStatus([{id:exact.id,produto:exact.produto,score:999,
+            historico_compras:hist?{ocorrencias:hist.orders,ultima_compra:hist.last}:null},...others].slice(0,5)),
           sugestao_produto_id:exact.id,origem_sugestao:"foto_cadastro",confianca:"revisar",
           produto_id:null,resolvido:false
         };
@@ -174,7 +189,7 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
       const expression=[x.descricao,x.embalagem].filter(Boolean).join(" ");
       const normalized=norm(expression);
       const remembered=learnedRows.filter((r:any)=>r.expressao_normalizada===normalized
-        && activeById.has(r.produto_id)
+        && productById.has(r.produto_id)
         && (r.cliente_id===null||r.cliente_id===message.cliente_id))
         .sort((a:any,b:any)=>Number(b.cliente_id!==null)-Number(a.cliente_id!==null))[0];
       // Funnel: brand and unit weight filter, the other attributes score, history breaks ties.
@@ -197,7 +212,7 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
         : suggested && preferred?.historico_compras ? "historico_cliente"
         : suggested ? "atributos" : null;
       return {
-        ...x,candidatos:candidates.slice(0,5),
+        ...x,candidatos:comStatus(candidates.slice(0,5)),
         // What the customer's words mean, and what is still missing to tell candidates apart.
         atributos_cliente:result.atributos_cliente,
         ambiguidade:suggestionSource==="aprendizado_confirmado"?null:result.ambiguidade,
@@ -217,7 +232,7 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
     items.splice(0,items.length,...merged);
     const status=(isOrder || kept.length) && items.length?"revisar":"nao_pedido";
     const {data:written,error:writeError}=await db.from("whatsapp_pedidos_analise").update({
-      status,itens:items,observacoes:String(parsed.observacoes||"").slice(0,2000),
+      status,itens:items,observacoes:observacaoComInativos(parsed.observacoes,nomesInativos(items)),
       erro:null,modelo:response.model,atualizado_em:new Date().toISOString()
     }).eq("mensagem_id",anchorId).eq("atualizado_em",claimStamp).select("mensagem_id");
     if(writeError) throw writeError;

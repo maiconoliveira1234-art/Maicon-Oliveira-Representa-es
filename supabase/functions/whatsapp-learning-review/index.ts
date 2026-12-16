@@ -12,6 +12,27 @@ function normalize(s:string) {return String(s||"").normalize("NFD").replace(/[\u
 .replace(/\bADULTO\b/g," AD ")
 .replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ");}
 const isUuid=(x:string)=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x);
+// Linha objetiva da observação quando há produto inativo no pedido (mesmo texto da análise).
+const LINHA_INATIVOS=/\s*Produtos? inativos? no cadastro:.*$/s;
+function observacaoComInativos(base:unknown,nomes:string[]):string{
+  const limpa=String(base||"").replace(LINHA_INATIVOS,"").trim();
+  if(!nomes.length) return limpa.slice(0,2000);
+  const linha=`${nomes.length>1?"Produtos inativos no cadastro":"Produto inativo no cadastro"}: ${nomes.join("; ")}. Retirar do pedido.`;
+  return [limpa.slice(0,Math.max(0,2000-linha.length-1)),linha].filter(Boolean).join(" ");
+}
+// Recalcula a observação conforme os itens atuais: produto (confirmado ou sugerido) inativo entra na linha.
+async function observacaoDosInativos(itens:any[],base:unknown):Promise<string>{
+  const idDoItem=(x:any)=>String(x?.produto_id||x?.sugestao_produto_id||"");
+  const ids=[...new Set(itens.map(idDoItem).filter(isUuid))];
+  let nomes:string[]=[];
+  if(ids.length){
+    const {data,error}=await admin.from("produtos").select("id,produto,ativo").in("id",ids);
+    if(error) throw error;
+    const inativos=new Map((data||[]).filter((p:any)=>p.ativo===false).map((p:any)=>[p.id,p.produto]));
+    nomes=[...new Set(itens.map((x:any)=>inativos.get(idDoItem(x))).filter(Boolean) as string[])];
+  }
+  return observacaoComInativos(base,nomes);
+}
 Deno.serve(async req=>{
  if(req.method==="OPTIONS") return asJson({ok:true});
  if(req.method!=="POST") return asJson({error:"method_not_allowed"},405);
@@ -69,6 +90,29 @@ Deno.serve(async req=>{
       cliente_id:currentClientId||null,
       mensagem:(messages||[]).find(m=>m.id===a.mensagem_id)?.mensagem||""
     }))});
+ }
+ // Retira do pedido um produto inativo. Os demais itens seguem o fluxo normal de confirmação.
+ if(action==="remove"){
+   const analysisId=String(body.analise_id||"");
+   const itemIndex=Number(body.item_index);
+   if(!isUuid(analysisId)||!Number.isInteger(itemIndex)||itemIndex<0||itemIndex>=50) return asJson({error:"invalid_input"},400);
+   const {data:analysis,error:analysisError}=await admin.from("whatsapp_pedidos_analise")
+     .select("id,itens,status,observacoes").eq("id",analysisId).maybeSingle();
+   if(analysisError||!analysis) return asJson({error:"analysis_not_found"},404);
+   if(analysis.status!=="revisar"||!Array.isArray(analysis.itens)||!analysis.itens[itemIndex]) return asJson({error:"analysis_not_reviewable"},409);
+   const alvo=analysis.itens[itemIndex];
+   const alvoId=String(alvo?.produto_id||alvo?.sugestao_produto_id||"");
+   if(!isUuid(alvoId)) return asJson({error:"not_inactive_item"},409);
+   const {data:produto,error:produtoError}=await admin.from("produtos").select("ativo").eq("id",alvoId).maybeSingle();
+   if(produtoError) return asJson({error:"lookup_failed"},500);
+   if(produto?.ativo!==false) return asJson({error:"not_inactive_item"},409);
+   const restantes=analysis.itens.filter((_:any,index:number)=>index!==itemIndex);
+   const observacoes=await observacaoDosInativos(restantes,analysis.observacoes);
+   const {error:updateError}=await admin.from("whatsapp_pedidos_analise").update({
+     itens:restantes,observacoes,atualizado_em:new Date().toISOString()
+   }).eq("id",analysisId).eq("status","revisar");
+   if(updateError) return asJson({error:"analysis_update_failed"},500);
+   return asJson({ok:true,acao:"remover",itens:restantes.length});
  }
  if(action==="approve") {
    const analysisId=String(body.analise_id||"");
@@ -145,7 +189,7 @@ Deno.serve(async req=>{
  const scope=body.escopo==="cliente"?"cliente":"global";
  if(!isUuid(analysisId)||!isUuid(productId)||!Number.isInteger(itemIndex)||itemIndex<0||itemIndex>=50) return asJson({error:"invalid_input"},400);
  const {data:analysis,error:analysisError}=await admin.from("whatsapp_pedidos_analise")
-  .select("id,mensagem_id,cliente_id,itens,status").eq("id",analysisId).maybeSingle();
+  .select("id,mensagem_id,cliente_id,itens,status,observacoes").eq("id",analysisId).maybeSingle();
  if(analysisError||!analysis) return asJson({error:"analysis_not_found"},404);
  if(analysis.status!=="revisar" || !Array.isArray(analysis.itens) || !analysis.itens[itemIndex]) return asJson({error:"analysis_not_reviewable"},409);
  const item=analysis.itens[itemIndex];
@@ -192,7 +236,7 @@ Deno.serve(async req=>{
    origem_sugestao:"confirmacao_manual",confianca:"confirmado"
  }:row);
  const {error:itemError}=await admin.from("whatsapp_pedidos_analise").update({
-   itens:items,atualizado_em:now
+   itens:items,observacoes:await observacaoDosInativos(items,analysis.observacoes),atualizado_em:now
  }).eq("id",analysisId);
  if(itemError) return asJson({error:"analysis_update_failed"},500);
  // Pattern detection: words the dictionary did not know, set against what the confirmed product has.

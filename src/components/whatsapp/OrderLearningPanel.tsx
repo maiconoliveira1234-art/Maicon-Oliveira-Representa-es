@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, Loader2, LockKeyhole, RefreshCcw, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, Loader2, LockKeyhole, RefreshCcw, Sparkles } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useNavigate } from 'react-router-dom';
 
@@ -7,6 +7,8 @@ type Candidate = {
   id: string; produto: string; score: number;
   historico_compras?: { ocorrencias: number; ultima_compra: string } | null;
   conflitos?: string[];
+  /** False when the product is inactive in the catalog: it cannot be ordered and must be removed. */
+  ativo?: boolean;
 };
 type Ambiguity = { atributos: Array<{ atributo: string; nome: string; opcoes: string[] }>; mensagem: string };
 type Item = {
@@ -55,6 +57,11 @@ function describeAnalysis(analysis: Analysis): { tone: 'ok' | 'warn' | 'info'; t
 }
 
 const getKey = (analysisId: string, index: number) => `${analysisId}:${index}`;
+
+// Drops the pending choices of one analysis after its items shift (an item was removed).
+function semEscolhas<T>(state: Record<string, T>, analysisId: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith(`${analysisId}:`)));
+}
 
 export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
   const navigate = useNavigate();
@@ -203,6 +210,7 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
       if (invokeError) throw invokeError;
       if (data?.error) throw new Error(data.error === 'existing_draft_must_be_reviewed_first'
         ? 'Já existe um pedido em aberto para este cliente. Abra-o e confira antes de criar outro.'
+        : data.error === 'inactive_or_missing_product' ? 'Há produto inativo no pedido. Retire-o antes de criar o rascunho.'
         : data.error === 'package_catalog_mismatch' ? 'Descrição e quantidade por caixa divergentes: corrija o cadastro do produto.'
         : data.error === 'box_rounding_confirmation_required' ? 'Complete a caixa somente após marcar a confirmação das unidades extras.'
         : data.error);
@@ -211,6 +219,33 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
       else await load();
     } catch (err: any) {
       setError(err?.message || 'Não foi possível criar o rascunho.');
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  // Retira do pedido um produto inativo. A lista de itens encolhe, então as escolhas pendentes da análise são descartadas.
+  const removeItem = async (analysis: Analysis, index: number) => {
+    const key = getKey(analysis.id, index);
+    setSaving(key);
+    setError('');
+    setSuccess('');
+    try {
+      const { data, error: invokeError } = await supabase.functions.invoke<ApiResult>('whatsapp-learning-review', {
+        body: { action: 'remove', analise_id: analysis.id, item_index: index },
+      });
+      if (invokeError) throw invokeError;
+      if (data?.error) throw new Error(data.error === 'not_inactive_item'
+        ? 'Só é possível retirar do pedido produtos inativos.'
+        : 'Não foi possível retirar o item do pedido.');
+      setChoices(s => semEscolhas(s, analysis.id));
+      setProductSearch(s => semEscolhas(s, analysis.id));
+      setExpandedSearch(s => semEscolhas(s, analysis.id));
+      setScopes(s => semEscolhas(s, analysis.id));
+      setSuccess('Produto inativo retirado do pedido.');
+      await load();
+    } catch (err: any) {
+      setError(err?.message || 'Não foi possível retirar o item do pedido.');
     } finally {
       setSaving(null);
     }
@@ -325,6 +360,7 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                     const historical = historicalCandidate?.historico_compras;
                     const key = getKey(analysis.id, index);
                     const selected = choices[key] || item.produto_id || item.sugestao_produto_id || '';
+                    const inativo = Boolean(selected) && (item.candidatos || []).some(c => c.id === selected && c.ativo === false);
                     const allOptions = new Map<string, string>();
                     (item.candidatos || []).forEach(c => allOptions.set(c.id, c.produto));
                     products.forEach(p => allOptions.set(p.id, p.produto));
@@ -348,7 +384,9 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                               {packaging.mismatch && ' · Cadastro divergente: aprovação bloqueada'}
                             </p>}
                           </div>
-                          {item.resolvido ? (
+                          {inativo ? (
+                            <span className="flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-1 text-xs font-black text-white"><AlertTriangle size={14} /> Produto inativo</span>
+                          ) : item.resolvido ? (
                             <span className="flex items-center gap-1 rounded-full bg-green-600 px-2.5 py-1 text-xs font-black text-white"><CheckCircle2 size={14} /> Confirmado</span>
                           ) : item.origem_sugestao === 'aprendizado_confirmado' ? (
                             <span className="text-xs font-semibold text-violet-700">Aprendido anteriormente</span>
@@ -390,13 +428,22 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                             <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
                               <p className="text-xs font-bold text-amber-900">Dúvida: {item.ambiguidade.mensagem}</p>
                               <div className="mt-2 flex flex-wrap gap-1.5">
-                                {(item.candidatos || []).filter(c => !(c.conflitos || []).length).slice(0, 4).map(c => (
+                                {(item.candidatos || []).filter(c => !(c.conflitos || []).length && c.ativo !== false).slice(0, 4).map(c => (
                                   <button key={c.id} type="button" onClick={() => setChoices(s => ({ ...s, [key]: c.id }))}
                                     className={`rounded-lg border px-2 py-1 text-left text-[11px] font-semibold ${selected === c.id ? 'border-violet-600 bg-violet-600 text-white' : 'border-amber-300 bg-white text-neutral-800'}`}>
                                     {c.produto}{c.historico_compras ? ' · já comprou' : ''}
                                   </button>
                                 ))}
                               </div>
+                            </div>
+                          )}
+                          {inativo && (
+                            <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5">
+                              <p className="text-xs font-bold text-red-800">Produto inativo no cadastro. Não entra no pedido.</p>
+                              <button type="button" disabled={saving === key} onClick={() => void removeItem(analysis, index)}
+                                className="mt-2 inline-flex rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">
+                                {saving === key ? 'Retirando...' : 'Retirar do pedido'}
+                              </button>
                             </div>
                           )}
                           {!selected && item.candidatos?.[0]?.id && (
@@ -452,7 +499,7 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                             </select>
                           </label>
                           <button type="button" onClick={() => void confirm(analysis, item, index)}
-                            disabled={!selected || saving === key || loading}
+                            disabled={!selected || inativo || saving === key || loading}
                             className={`rounded-lg px-3 py-2 text-xs font-black disabled:opacity-40 ${item.resolvido ? 'border border-green-300 bg-white text-green-800' : 'bg-violet-700 text-white'}`}>
                             {saving === key ? 'Salvando...' : item.resolvido ? 'Corrigir associação' : 'Confirmar produto'}
                           </button>
