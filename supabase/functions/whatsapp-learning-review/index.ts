@@ -85,8 +85,20 @@ Deno.serve(async req=>{
       .select("id,cliente_id,status").eq("id",contactId).maybeSingle();
     if(currentMapError) return asJson({error:"contact_lookup_failed"},500);
     const currentClientId=currentMap?.status==="vinculado"?currentMap.cliente_id:null;
-    return asJson({ok:true,analises:(analyses||[]).map(a=>({
+    // Propostas em revisão: a linha de produto inativo segue o cadastro atual, mesmo que o produto
+    // tenha sido inativado depois da análise. Só na resposta; nada é gravado aqui.
+    const abertas=(analyses||[]).filter((a:any)=>a.status==="revisar"&&Array.isArray(a.itens));
+    const prodIds=[...new Set(abertas.flatMap((a:any)=>a.itens.map((x:any)=>String(x?.produto_id||x?.sugestao_produto_id||""))).filter(isUuid))];
+    const inativos=new Map<string,string>();
+    if(prodIds.length){
+      const {data:prods,error:prodError}=await admin.from("produtos").select("id,produto,ativo").in("id",prodIds);
+      if(prodError) return asJson({error:"lookup_failed"},500);
+      for(const p of (prods||[]) as any[]) if(p.ativo===false) inativos.set(p.id,p.produto);
+    }
+    const nomesInativos=(itens:any[])=>[...new Set(itens.map((x:any)=>inativos.get(String(x?.produto_id||x?.sugestao_produto_id||""))).filter(Boolean) as string[])];
+    return asJson({ok:true,analises:(analyses||[]).map((a:any)=>({
       ...a,
+      observacoes:a.status==="revisar"&&Array.isArray(a.itens)?observacaoComInativos(a.observacoes,nomesInativos(a.itens)):a.observacoes,
       cliente_id:currentClientId||null,
       mensagem:(messages||[]).find(m=>m.id===a.mensagem_id)?.mensagem||""
     }))});

@@ -21,9 +21,19 @@ assert.match(review, /if\(action==="remove"\)/);
 assert.match(review, /error:"not_inactive_item"/);
 
 // Painel: sinaliza, oferece a retirada e não deixa confirmar produto inativo.
-assert.match(panel, /Produto inativo no cadastro\. Não entra no pedido\./);
+assert.match(panel, /Produto inativo no cadastro\. Não entra no pedido: retire o item ou troque em Alterar produto\./);
 assert.match(panel, /Retirar do pedido/);
 assert.match(panel, /action: 'remove'/);
 assert.match(panel, /disabled=\{!selected \|\| inativo \|\| saving === key \|\| loading\}/);
+
+// A situação vem do cadastro atual: o painel carrega o catálogo inteiro com o campo ativo.
+assert.match(panel, /select\('id,produto,quant_embalagem,peso_embalagem,ativo'\)\.order\('produto'\)/);
+assert.match(panel, /catalogById\.get\(id!\)\?\.ativo === false/);
+// Produto inativo nunca é opção de escolha nem conta como confirmado; aprovação bloqueada.
+assert.match(panel, /products\.filter\(p => p\.ativo !== false\)/);
+assert.match(panel, /i\.resolvido && !produtoInativo\(/);
+assert.match(panel, /Há produto inativo no pedido\. Retire-o antes de criar o rascunho\./);
+// Ao listar, a observação ganha a linha de inativo conforme o cadastro atual (propostas antigas incluídas).
+assert.match(review, /observacoes:a\.status==="revisar"&&Array\.isArray\(a\.itens\)\?observacaoComInativos\(/);
 
 console.log('Produto inativo no pedido do WhatsApp: verificações aprovadas.');

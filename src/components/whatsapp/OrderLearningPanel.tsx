@@ -37,7 +37,7 @@ type Analysis = {
   observacoes?: string | null;
   aprovado_em?: string | null;
 };
-type Product = { id: string; produto: string; quant_embalagem: number; peso_embalagem: number };
+type Product = { id: string; produto: string; quant_embalagem: number; peso_embalagem: number; ativo?: boolean | null };
 type AnalyzeResult = { already_processed?: boolean; status?: string; atualizado_em?: string; itens?: number };
 type ApiResult = { ok?: boolean; error?: string; analises?: Analysis[]; acao?: string; resultado?: AnalyzeResult; termos_sugeridos?: number };
 
@@ -92,8 +92,10 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
       if (data?.error) throw new Error(data.error);
       setAnalyses(data?.analises || []);
       setAuthorized(true);
+      // Catálogo inteiro, inativos incluídos: a situação de cada produto vem sempre do cadastro atual,
+      // inclusive em propostas antigas ou quando o produto foi inativado depois da análise.
       const { data: catalog, error: catalogError } = await supabase.from('produtos')
-        .select('id,produto,quant_embalagem,peso_embalagem').eq('ativo', true).order('produto').limit(1000);
+        .select('id,produto,quant_embalagem,peso_embalagem,ativo').order('produto').limit(3000);
       if (catalogError) throw catalogError;
       setProducts((catalog || []) as Product[]);
     } catch (err: any) {
@@ -197,6 +199,10 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
   };
 
   const approve = async (analysis: Analysis) => {
+    if (analysis.itens.some(item => produtoInativo(item.produto_id || item.sugestao_produto_id, item))) {
+      setError('Há produto inativo no pedido. Retire-o antes de criar o rascunho.');
+      return;
+    }
     if (!analysis.cliente_id || analysis.itens.some(item => !item.resolvido || !item.produto_id)) {
       setError('Vincule o cliente e confirme todos os produtos antes de criar o rascunho.');
       return;
@@ -253,6 +259,9 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
 
   const candidateNames = useMemo(() => new Map(products.map(p => [p.id, p.produto])), [products]);
   const catalogById = useMemo(() => new Map(products.map(p => [p.id, p])), [products]);
+  // Inativo pelo cadastro atual (ou pela marcação feita na análise, se o catálogo não carregou).
+  const produtoInativo = (id: string | null | undefined, item?: Item) => Boolean(id) && (
+    catalogById.get(id!)?.ativo === false || (item?.candidatos || []).some(c => c.id === id && c.ativo === false));
   const packagingFor = (analysis: Analysis, item: Item, index: number) => {
     const key = getKey(analysis.id,index);
     const p = catalogById.get(choices[key] || item.produto_id || item.sugestao_produto_id || '');
@@ -345,12 +354,15 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                   </div>
                   {(() => {
                     const total = analysis.itens.length;
-                    const done = analysis.itens.filter(i => i.resolvido).length;
+                    const inativos = analysis.itens.filter((i, idx) => produtoInativo(choices[getKey(analysis.id, idx)] || i.produto_id || i.sugestao_produto_id, i)).length;
+                    const done = analysis.itens.filter((i, idx) => i.resolvido && !produtoInativo(choices[getKey(analysis.id, idx)] || i.produto_id || i.sugestao_produto_id, i)).length;
                     const complete = total > 0 && done === total;
                     return total > 0 ? (
-                      <p role="status" className={`rounded-lg px-3 py-2 text-xs font-black ${complete ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-900'}`}>
+                      <p role="status" className={`rounded-lg px-3 py-2 text-xs font-black ${complete ? 'bg-green-100 text-green-800' : inativos ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900'}`}>
                         {done} de {total} {total === 1 ? 'produto confirmado' : 'produtos confirmados'}
-                        {complete ? ' · tudo pronto para aprovar' : ` · ${total - done === 1 ? 'falta 1 para analisar' : `faltam ${total - done} para analisar`}`}
+                        {complete ? ' · tudo pronto para aprovar'
+                          : inativos ? ` · ${inativos === 1 ? '1 produto inativo para retirar' : `${inativos} produtos inativos para retirar`}`
+                          : ` · ${total - done === 1 ? 'falta 1 para analisar' : `faltam ${total - done} para analisar`}`}
                       </p>
                     ) : null;
                   })()}
@@ -360,10 +372,12 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                     const historical = historicalCandidate?.historico_compras;
                     const key = getKey(analysis.id, index);
                     const selected = choices[key] || item.produto_id || item.sugestao_produto_id || '';
-                    const inativo = Boolean(selected) && (item.candidatos || []).some(c => c.id === selected && c.ativo === false);
+                    const inativo = produtoInativo(selected, item);
+                    // Produto inativo nunca é opção de escolha.
                     const allOptions = new Map<string, string>();
-                    (item.candidatos || []).forEach(c => allOptions.set(c.id, c.produto));
-                    products.forEach(p => allOptions.set(p.id, p.produto));
+                    (item.candidatos || []).filter(c => !produtoInativo(c.id, item)).forEach(c => allOptions.set(c.id, c.produto));
+                    products.filter(p => p.ativo !== false).forEach(p => allOptions.set(p.id, p.produto));
+                    const primeiraSugestaoAtiva = (item.candidatos || []).find(c => !produtoInativo(c.id, item));
                     const term = (productSearch[key] || '').trim();
                     const filteredOptions = term
                       ? [...allOptions.entries()]
@@ -428,7 +442,7 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                             <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
                               <p className="text-xs font-bold text-amber-900">Dúvida: {item.ambiguidade.mensagem}</p>
                               <div className="mt-2 flex flex-wrap gap-1.5">
-                                {(item.candidatos || []).filter(c => !(c.conflitos || []).length && c.ativo !== false).slice(0, 4).map(c => (
+                                {(item.candidatos || []).filter(c => !(c.conflitos || []).length && !produtoInativo(c.id, item)).slice(0, 4).map(c => (
                                   <button key={c.id} type="button" onClick={() => setChoices(s => ({ ...s, [key]: c.id }))}
                                     className={`rounded-lg border px-2 py-1 text-left text-[11px] font-semibold ${selected === c.id ? 'border-violet-600 bg-violet-600 text-white' : 'border-amber-300 bg-white text-neutral-800'}`}>
                                     {c.produto}{c.historico_compras ? ' · já comprou' : ''}
@@ -439,15 +453,15 @@ export function OrderLearningPanel({ contatoId }: { contatoId: string }) {
                           )}
                           {inativo && (
                             <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5">
-                              <p className="text-xs font-bold text-red-800">Produto inativo no cadastro. Não entra no pedido.</p>
+                              <p className="text-xs font-bold text-red-800">Produto inativo no cadastro. Não entra no pedido: retire o item ou troque em Alterar produto.</p>
                               <button type="button" disabled={saving === key} onClick={() => void removeItem(analysis, index)}
                                 className="mt-2 inline-flex rounded-lg bg-red-600 px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-50">
                                 {saving === key ? 'Retirando...' : 'Retirar do pedido'}
                               </button>
                             </div>
                           )}
-                          {!selected && item.candidatos?.[0]?.id && (
-                            <button type="button" onClick={() => setChoices(s => ({...s,[key]: item.candidatos![0].id}))}
+                          {!selected && primeiraSugestaoAtiva && (
+                            <button type="button" onClick={() => setChoices(s => ({...s,[key]: primeiraSugestaoAtiva.id}))}
                               className="mt-2 mr-2 inline-flex rounded-lg bg-violet-700 px-2.5 py-1.5 text-xs font-bold text-white">
                               Usar sugestão
                             </button>
