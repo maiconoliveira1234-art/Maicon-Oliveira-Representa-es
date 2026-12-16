@@ -5,6 +5,7 @@ import { cn } from '../lib/utils';
 import { useDataManager } from '../lib/dataManager';
 import { useWhatsAppSummary } from '../hooks/useWhatsAppSummary';
 import { APP_SCROLL_ID } from '../lib/appScroll';
+import { APP_VERSION } from '../constants';
 
 // Diagnostic mode toggle. Keep false in normal use.
 const DEBUG_LAYOUT = false;
@@ -204,6 +205,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     : syncState === 'offline'
     ? 'As alterações serão enviadas ao reconectar'
     : '';
+  // Versão atual no item Configurações, no mesmo formato de "Sincronizado · Última vez às...".
+  const versionDetail = `Versão ${APP_VERSION}`;
 
   return (
     <div data-mobile-density={mobileListMode} className={cn(
@@ -246,7 +249,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </NavSection>
         </nav>
         <div className="space-y-1 border-t border-white/10 px-3 py-3">
-          <NavItem to="/settings" icon={<Settings />} label="Configurações" />
+          <NavItem to="/settings" icon={<Settings />} label="Configurações" detail={versionDetail} />
           <button
             type="button"
             onClick={() => { if (isOnline && !isSyncing) void syncAllData(); }}
@@ -342,8 +345,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 { to: '/emprestimos', icon: <ArrowLeftRight size={22} />, label: 'Trocas' },
                 { to: '/campanhas', icon: <Megaphone size={22} />, label: 'Campanhas' },
                 { to: '/import', icon: <FileUp size={22} />, label: 'Importar' },
-                { to: '/settings', icon: <Settings size={22} />, label: 'Config.' },
-              ].map(item => (
+                { to: '/settings', icon: <Settings size={22} />, label: 'Config.', detail: `v${APP_VERSION}` },
+              ].map((item: { to: string; icon: React.ReactNode; label: string; detail?: string }) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
@@ -353,7 +356,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   )}
                 >
                   {item.icon}
-                  {item.label}
+                  <span className="flex flex-col items-center leading-tight">
+                    {item.label}
+                    {item.detail && <span className="text-[10px] font-normal text-neutral-500">{item.detail}</span>}
+                  </span>
                 </NavLink>
               ))}
             </div>
@@ -397,12 +403,12 @@ function Badge({ count, className }: { count?: number; className?: string }) {
   );
 }
 
-function NavItem({ to, icon, label, badge }: { to: string, icon: React.ReactNode, label: string, badge?: number }) {
+function NavItem({ to, icon, label, badge, detail }: { to: string, icon: React.ReactNode, label: string, badge?: number, detail?: string }) {
   return (
     <NavLink
       to={to}
       end={to === '/'}
-      title={label}
+      title={detail ? `${label} · ${detail}` : label}
       aria-label={label}
       className={({ isActive }) => cn(
         "group relative flex items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors min-[90rem]:justify-start [&_svg]:h-5 [&_svg]:w-5",
@@ -418,7 +424,10 @@ function NavItem({ to, icon, label, badge }: { to: string, icon: React.ReactNode
             {icon}
             <Badge count={badge} className="ring-2 ring-neutral-900 min-[90rem]:hidden" />
           </span>
-          <span className="hidden flex-1 truncate min-[90rem]:block">{label}</span>
+          <span className="hidden min-w-0 flex-1 min-[90rem]:block">
+            <span className="block truncate">{label}</span>
+            {detail && <span className="block truncate text-[11px] font-normal text-neutral-500">{detail}</span>}
+          </span>
           {!!badge && (
             <span className="hidden rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white min-[90rem]:block">
               {badge > 99 ? '99+' : badge}
