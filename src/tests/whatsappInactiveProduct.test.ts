@@ -12,9 +12,14 @@ assert.doesNotMatch(analyze, /produtos"\)\.select\([^)]*\)\.eq\("ativo",true\)/)
 assert.match(analyze, /comStatus\(/);
 
 // Observação objetiva com os produtos inativos, recalculada quando os itens mudam.
-assert.match(analyze, /observacaoComInativos\(parsed\.observacoes,nomesInativos\(items\)\)/);
+assert.match(analyze, /observacoes:observacaoComInativos\(parsed\.observacoes,/);
+assert.match(analyze, /open\.flatMap\(\(row:any\)=>nomesDaLinha\(row\.observacoes\)\)/);
 assert.match(review, /observacoes:await observacaoDosInativos\(items,analysis\.observacoes\)/);
-assert.match(review, /Retirar do pedido\./);
+assert.match(review, /obs:observacaoDoRascunho\(analysis\.observacoes\)/);
+// Cópias das funções iguais à fonte única.
+const fonte = readFileSync('src/lib/whatsappInativos.ts', 'utf8');
+for (const f of ['whatsapp-order-analyze', 'whatsapp-learning-review'])
+  assert.equal(readFileSync(`supabase/functions/${f}/inativos.ts`, 'utf8'), fonte);
 
 // Ação de retirada: só para produto inativo.
 assert.match(review, /if\(action==="remove"\)/);

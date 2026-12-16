@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.101.1";
 import { generate, hasAnyModel } from "./llm.ts";
 import { buscarProdutos, montarDicionario, prepararCatalogo, type Termo } from "./productMatch.ts";
+import { escolherComInativos, nomesDaLinha, observacaoComInativos } from "./inativos.ts";
 
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -14,14 +15,6 @@ function norm(s:string):string {
  .replace(/\bTODO\s+DIA\b/g," T D ")
  .replace(/\bADULTO\b/g," AD ")
  .replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ");
-}
-// Linha objetiva que a análise põe na observação quando algum item é produto inativo.
-const LINHA_INATIVOS=/\s*Produtos? inativos? no cadastro:.*$/s;
-function observacaoComInativos(base:unknown,nomes:string[]):string{
-  const limpa=String(base||"").replace(LINHA_INATIVOS,"").trim();
-  if(!nomes.length) return limpa.slice(0,2000);
-  const linha=`${nomes.length>1?"Produtos inativos no cadastro":"Produto inativo no cadastro"}: ${nomes.join("; ")}. Retirar do pedido.`;
-  return [limpa.slice(0,Math.max(0,2000-linha.length-1)),linha].filter(Boolean).join(" ");
 }
 Deno.serve(async req=>{
   if(req.method!=="POST") return respond({error:"method_not_allowed"},405);
@@ -56,7 +49,7 @@ Deno.serve(async req=>{
   const recent=(recentRows||[]).filter((row:any)=>row.tipo_mensagem==="texto"||row.transcricao_audio);
   const recentIds=recent.map((row:any)=>row.id);
   const {data:analyses,error:analysesError}=recentIds.length
-    ? await db.from("whatsapp_pedidos_analise").select("mensagem_id,status,itens,criado_em,atualizado_em").in("mensagem_id",recentIds)
+    ? await db.from("whatsapp_pedidos_analise").select("mensagem_id,status,itens,observacoes,criado_em,atualizado_em").in("mensagem_id",recentIds)
     : {data:[],error:null};
   if(analysesError)return respond({error:"existing_lookup_failed"},500);
   const timeOf=new Map(recent.map((row:any)=>[row.id,new Date(row.recebida_em).getTime()]));
@@ -166,8 +159,11 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
     const {data:popular,error:popularError}=await db.rpc("produtos_popularidade");
     if(popularError) console.warn("popularity lookup failed",popularError.code);
     for(const row of (popular||[]) as any[]) popularity.set(row.produto_id,Number(row.vendas)||0);
-    const search=(query:string)=>buscarProdutos(query,catalog,
-      {dicionarioCliente:clientDictionary,historico:purchased,popularidade:popularity});
+    const searchOptions={dicionarioCliente:clientDictionary,historico:purchased,popularidade:popularity};
+    const search=(query:string)=>buscarProdutos(query,catalog,searchOptions);
+    // Alternatives offered to the reviewer are always active products.
+    const catalogAtivo=catalog.filter((p:any)=>p.ativo!==false);
+    const searchAtivos=(query:string)=>buscarProdutos(query,catalogAtivo,searchOptions);
     // Photos/PDFs carry "Produto no cadastro: NOME" when the reader matched the exact CRM item.
     // With a single such product and a single item, that name wins over the model's wording.
     const photoNames=[...new Set([...String(contextText).matchAll(/Produto no cadastro:\s*(.+)/gi)].map(m=>m[1].trim()))];
@@ -177,7 +173,7 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
       const exact=byExactName.get(norm(x.descricao));
       if(exact){
         // The description is exactly a catalog name (read from the photo): suggest it, still for human confirmation.
-        const others=search(x.descricao).candidatos.filter((c:any)=>c.id!==exact.id);
+        const others=searchAtivos(x.descricao).candidatos.filter((c:any)=>c.id!==exact.id);
         const hist=purchased.get(exact.id);
         return {
           ...x,candidatos:comStatus([{id:exact.id,produto:exact.produto,score:999,
@@ -193,7 +189,10 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
         && (r.cliente_id===null||r.cliente_id===message.cliente_id))
         .sort((a:any,b:any)=>Number(b.cliente_id!==null)-Number(a.cliente_id!==null))[0];
       // Funnel: brand and unit weight filter, the other attributes score, history breaks ties.
-      const result=search(expression);
+      // An inactive product is only identified when it fits the request better than any active one;
+      // it is then suggested (and flagged in the panel), never swapped for a different active product.
+      const {resultado:result,inativoIdentificado}=escolherComInativos(search(expression),searchAtivos(expression),
+        (id:string)=>ativoById.get(id)===false);
       const candidates:any[]=[...result.candidatos];
       // Human-confirmed learning is only reused if the product does not contradict the requested
       // brand, species, line or packaging.
@@ -204,18 +203,22 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
         if(compatible.length) candidates.unshift({...compatible[0],score:999});
       }
       const preferred=candidates[0];
-      const suggested=remembered && candidates.some((c:any)=>c.id===remembered.produto_id)
+      // A learned match never wins against what the customer wrote (e.g. salmon learned as beef).
+      const rememberedOk=Boolean(remembered) && candidates.some((c:any)=>c.id===remembered.produto_id && !c.conflitos?.length);
+      const suggested=rememberedOk
         ? remembered.produto_id
+        : inativoIdentificado ? inativoIdentificado.id
         : preferred?.historico_compras && !preferred.conflitos?.length ? preferred.id
         : result.vencedor_claro ? preferred?.id || null : null;
-      const suggestionSource=remembered && suggested===remembered.produto_id ? "aprendizado_confirmado"
+      const suggestionSource=rememberedOk && suggested===remembered.produto_id ? "aprendizado_confirmado"
+        : inativoIdentificado && suggested===inativoIdentificado.id ? "atributos"
         : suggested && preferred?.historico_compras ? "historico_cliente"
         : suggested ? "atributos" : null;
       return {
         ...x,candidatos:comStatus(candidates.slice(0,5)),
         // What the customer's words mean, and what is still missing to tell candidates apart.
         atributos_cliente:result.atributos_cliente,
-        ambiguidade:suggestionSource==="aprendizado_confirmado"?null:result.ambiguidade,
+        ambiguidade:suggestionSource==="aprendizado_confirmado"||(inativoIdentificado && suggested===inativoIdentificado.id)?null:result.ambiguidade,
         filtro_relaxado:result.filtro_relaxado,
         sugestao_produto_id:suggested,
         origem_sugestao:suggestionSource,
@@ -232,7 +235,9 @@ O pedido do cliente de produtos pequenos geralmente informa quantidade de unidad
     items.splice(0,items.length,...merged);
     const status=(isOrder || kept.length) && items.length?"revisar":"nao_pedido";
     const {data:written,error:writeError}=await db.from("whatsapp_pedidos_analise").update({
-      status,itens:items,observacoes:observacaoComInativos(parsed.observacoes,nomesInativos(items)),
+      // Inactive products already listed in the open proposals (removed or swapped) stay listed.
+      status,itens:items,observacoes:observacaoComInativos(parsed.observacoes,
+        [...open.flatMap((row:any)=>nomesDaLinha(row.observacoes)),...nomesInativos(items)]),
       erro:null,modelo:response.model,atualizado_em:new Date().toISOString()
     }).eq("mensagem_id",anchorId).eq("atualizado_em",claimStamp).select("mensagem_id");
     if(writeError) throw writeError;

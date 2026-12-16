@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.101.1";
 import { inferirTermos, montarDicionario, type Termo } from "./productMatch.ts";
+import { observacaoComInativos, observacaoDoRascunho } from "./inativos.ts";
 const url = Deno.env.get("SUPABASE_URL") || "";
 const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const anon = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -12,14 +13,6 @@ function normalize(s:string) {return String(s||"").normalize("NFD").replace(/[\u
 .replace(/\bADULTO\b/g," AD ")
 .replace(/[^A-Z0-9]+/g," ").trim().replace(/\s+/g," ");}
 const isUuid=(x:string)=>/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x);
-// Linha objetiva da observação quando há produto inativo no pedido (mesmo texto da análise).
-const LINHA_INATIVOS=/\s*Produtos? inativos? no cadastro:.*$/s;
-function observacaoComInativos(base:unknown,nomes:string[]):string{
-  const limpa=String(base||"").replace(LINHA_INATIVOS,"").trim();
-  if(!nomes.length) return limpa.slice(0,2000);
-  const linha=`${nomes.length>1?"Produtos inativos no cadastro":"Produto inativo no cadastro"}: ${nomes.join("; ")}. Retirar do pedido.`;
-  return [limpa.slice(0,Math.max(0,2000-linha.length-1)),linha].filter(Boolean).join(" ");
-}
 // Recalcula a observação conforme os itens atuais: produto (confirmado ou sugerido) inativo entra na linha.
 async function observacaoDosInativos(itens:any[],base:unknown):Promise<string>{
   const idDoItem=(x:any)=>String(x?.produto_id||x?.sugestao_produto_id||"");
@@ -115,11 +108,12 @@ Deno.serve(async req=>{
    const alvo=analysis.itens[itemIndex];
    const alvoId=String(alvo?.produto_id||alvo?.sugestao_produto_id||"");
    if(!isUuid(alvoId)) return asJson({error:"not_inactive_item"},409);
-   const {data:produto,error:produtoError}=await admin.from("produtos").select("ativo").eq("id",alvoId).maybeSingle();
+   const {data:produto,error:produtoError}=await admin.from("produtos").select("ativo,produto").eq("id",alvoId).maybeSingle();
    if(produtoError) return asJson({error:"lookup_failed"},500);
    if(produto?.ativo!==false) return asJson({error:"not_inactive_item"},409);
    const restantes=analysis.itens.filter((_:any,index:number)=>index!==itemIndex);
-   const observacoes=await observacaoDosInativos(restantes,analysis.observacoes);
+   // O retirado continua na observação: ficou fora do pedido por estar inativo.
+   const observacoes=observacaoComInativos(await observacaoDosInativos(restantes,analysis.observacoes),[String(produto.produto||"")].filter(Boolean));
    const {error:updateError}=await admin.from("whatsapp_pedidos_analise").update({
      itens:restantes,observacoes,atualizado_em:new Date().toISOString()
    }).eq("id",analysisId).eq("status","revisar");
@@ -184,7 +178,8 @@ Deno.serve(async req=>{
    const {error:createError}=await admin.from("pedidos_em_aberto").insert({
       cliente_id:approvedClientId,items,
        // Short on purpose: the customer reads this note. Conversion details stay in the approval screen.
-       obs:"Pedido enviado pelo WhatsApp"
+       // Inactive products the customer asked for are listed as not included.
+       obs:observacaoDoRascunho(analysis.observacoes)
    });
    if(createError) return asJson({error:createError.code==="23505"?"existing_draft_must_be_reviewed_first":"draft_creation_failed"},500);
    const {error:markError}=await admin.from("whatsapp_pedidos_analise").update({
