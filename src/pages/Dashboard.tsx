@@ -30,7 +30,8 @@ import {
   ArrowUp,
   ArrowDown,
   Wallet,
-  Landmark
+  Landmark,
+  Scale
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -77,7 +78,7 @@ import {
 } from '../lib/salesTrendAnalysis';
 import { fetchOpenOrderSales } from '../lib/openOrderSales';
 
-export type DashboardTab = 'evolucao' | 'visao_geral' | 'curva_abc' | 'mix_produtos' | 'positivacao' | 'comissoes' | 'financeiro' | 'custos';
+export type DashboardTab = 'evolucao' | 'visao_geral' | 'curva_abc' | 'mix_produtos' | 'positivacao' | 'tabela_500' | 'comissoes' | 'financeiro' | 'custos';
 type AbcMetric = 'volume' | 'faturamento' | 'ponderado';
 
 function abcValue(item: { totalKg: number; totalVal: number }, totals: { totalKg: number; totalVal: number }, metric: AbcMetric): number {
@@ -100,11 +101,13 @@ const CommissionTab = lazy(() => import('./CommissionPage').then(module => ({ de
 
 const CostsTab = lazy(() => import('../components/CostsTab').then(module => ({ default: module.CostsTab })));
 
+const Tier500Tab = lazy(() => import('../components/Tier500Tab').then(module => ({ default: module.Tier500Tab })));
+
 // ?aba= aceito na abertura; custo_ia é o nome antigo da aba Custos.
 function initialDashboardTab(): DashboardTab {
   const aba = new URLSearchParams(window.location.search).get('aba') || '';
   if (aba === 'custo_ia') return 'custos';
-  return (['comissoes', 'financeiro', 'custos'] as const).find(t => t === aba) || 'evolucao';
+  return (['tabela_500', 'comissoes', 'financeiro', 'custos'] as const).find(t => t === aba) || 'evolucao';
 }
 
 export function Dashboard() {
@@ -887,12 +890,26 @@ export function Dashboard() {
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`, '_blank');
   };
 
+  // --- TABELA 500 KG: pedidos faturados (sem rascunhos em aberto) dos clientes ativos ---
+  const tier500Sales = useMemo(
+    () => allSalesData.filter(h => !!h.cliente_id && activeClientIds.has(h.cliente_id)),
+    [allSalesData, activeClientIds]
+  );
+  const tier500Period = useMemo(() => {
+    const dia = (d: Date) => format(d, 'yyyy-MM-dd');
+    if (generalPeriodMode === 'current_month') return { inicio: dia(currentMonthInterval.start), fim: dia(currentMonthInterval.end) };
+    if (generalPeriodMode === 'last_3_months') return { inicio: dia(subMonths(new Date(), 3)), fim: null };
+    if (generalPeriodMode === 'last_12_months') return { inicio: dia(subMonths(new Date(), 12)), fim: null };
+    return { inicio: null, fim: null };
+  }, [generalPeriodMode, currentMonthInterval]);
+
   const tabsConfig = [
     { id: 'evolucao' as const, label: 'Evolução de Vendas', icon: TrendingUp },
     { id: 'visao_geral' as const, label: 'Faturamento', icon: DollarSign },
     { id: 'curva_abc' as const, label: 'Curva ABC', icon: BarChart3 },
     { id: 'mix_produtos' as const, label: 'Mix de Produtos', icon: Package },
     { id: 'positivacao' as const, label: 'Positivação da Carteira', icon: Users },
+    { id: 'tabela_500' as const, label: 'Tabela 500 kg', icon: Scale },
     { id: 'comissoes' as const, label: 'Comissões', icon: Percent },
     { id: 'financeiro' as const, label: 'Financeiro', icon: Landmark },
     { id: 'custos' as const, label: 'Custos', icon: Wallet },
@@ -993,6 +1010,18 @@ export function Dashboard() {
       {activeTab === 'custos' && (
         <Suspense fallback={<div className="py-8 text-center text-sm text-neutral-500">Carregando custos...</div>}>
           <CostsTab />
+        </Suspense>
+      )}
+
+      {activeTab === 'tabela_500' && (
+        <Suspense fallback={<div className="py-8 text-center text-sm text-neutral-500">Carregando tabela 500 kg...</div>}>
+          <Tier500Tab
+            sales={tier500Sales}
+            produtos={produtos}
+            clientes={activeClientes}
+            inicio={tier500Period.inicio}
+            fim={tier500Period.fim}
+          />
         </Suspense>
       )}
 
