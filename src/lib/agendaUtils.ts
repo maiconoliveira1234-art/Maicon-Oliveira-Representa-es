@@ -1,14 +1,9 @@
-import { differenceInWeeks, parseISO, startOfYear } from 'date-fns';
+import { parseISO } from 'date-fns';
+import { getCycleWeek } from './cycleWeek';
 
-/**
- * Calculates current cycle week (1 or 2) based on an anchor point.
- * We use the start of the year as anchor for a consistent 2-week rotation.
- */
+/** Semana do ciclo (1 ou 2) de hoje; ver src/lib/cycleWeek.ts. */
 export function getCurrentCycleWeek(): 1 | 2 {
-  const now = new Date();
-  const anchor = startOfYear(now);
-  const weeksSinceAnchor = differenceInWeeks(now, anchor);
-  return (weeksSinceAnchor % 2 === 0) ? 1 : 2;
+  return getCycleWeek(new Date());
 }
 
 export const DIAS_SEMANA = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'];

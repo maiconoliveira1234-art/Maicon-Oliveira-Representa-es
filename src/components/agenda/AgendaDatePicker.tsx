@@ -22,11 +22,10 @@ import {
   getYear,
   addYears,
   subYears,
-  startOfYear,
-  differenceInWeeks
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { cn } from '../../lib/utils';
+import { getCycleWeek } from '../../lib/cycleWeek';
 import { Visita, DiaSemana } from '../../types/agenda';
 
 interface AgendaDatePickerProps {
@@ -61,12 +60,6 @@ export const AgendaDatePicker: React.FC<AgendaDatePickerProps> = ({
       setCurrentMonth(selectedDate);
     }
   }, [isOpen, selectedDate]);
-
-  const getCycleWeek = (date: Date): 1 | 2 => {
-    const anchor = startOfYear(date);
-    const weeksSinceAnchor = differenceInWeeks(date, anchor);
-    return (weeksSinceAnchor % 2 === 0) ? 1 : 2;
-  };
 
   const getDayName = (date: Date): DiaSemana | null => {
     const dayIdx = date.getDay();

@@ -24,6 +24,7 @@ import {
 import { Cliente, HistVenda, EstoqueCliente, Produto, Emprestimo } from '../types';
 import { supabase } from '../lib/supabase';
 import { cn, formatWeight, formatCurrency } from '../lib/utils';
+import { getCycleWeek } from '../lib/cycleWeek';
 import { classifySaleRecord } from '../lib/salesClassifier';
 import { getSalesOrderIdentity } from '../lib/orderIdentity';
 import { OrderEditModal, EditableOrderGroup } from '../components/orders/OrderEditModal';
@@ -53,8 +54,6 @@ import {
   isWithinInterval,
   startOfToday,
   addDays,
-  differenceInWeeks,
-  startOfYear
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 
@@ -510,12 +509,6 @@ export function ClienteDetail() {
   const formattedNextVisit = React.useMemo(() => {
     if (!visitaAgenda) return null;
     
-    const getCycleWeek = (date: Date): 1 | 2 => {
-      const anchor = startOfYear(date);
-      const weeksSinceAnchor = differenceInWeeks(date, anchor);
-      return (weeksSinceAnchor % 2 === 0) ? 1 : 2;
-    };
-
     const getDayName = (date: Date): string | null => {
       const daysMap: Record<number, string> = {
         1: 'Segunda',

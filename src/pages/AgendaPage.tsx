@@ -10,8 +10,6 @@ import {
   subDays, 
   isSameDay, 
   startOfToday,
-  differenceInWeeks,
-  startOfYear,
   differenceInDays,
   parseISO,
   subMonths,
@@ -32,6 +30,7 @@ import { logDiagnostic } from '../lib/diagnostics';
 import { HistVenda } from '../types';
 import { MapPin } from 'lucide-react';
 import { runAutoAgendaSyncIfEligible } from '../lib/autoAgendaSync';
+import { getCycleWeek } from '../lib/cycleWeek';
 import { useDataManager } from '../lib/dataManager';
 import { useAgendaPendencias } from '../hooks/useAgendaPendencias';
 import { AgendaPendencia } from '../types/agendaPendencia';
@@ -108,12 +107,6 @@ export function AgendaPage() {
     }
   }, [location.state]);
 
-  // Cycle Helper
-  const getCycleWeek = (date: Date): 1 | 2 => {
-    const anchor = startOfYear(date);
-    const weeksSinceAnchor = differenceInWeeks(date, anchor);
-    return (weeksSinceAnchor % 2 === 0) ? 1 : 2;
-  };
 
   const getDayName = (date: Date): DiaSemana | null => {
     const dayIdx = date.getDay();

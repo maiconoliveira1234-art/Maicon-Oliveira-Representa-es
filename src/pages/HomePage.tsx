@@ -10,19 +10,18 @@ import {
   ClipboardCheck,
 } from 'lucide-react';
 import {
-  differenceInWeeks,
   endOfMonth,
   format,
   isWithinInterval,
   parseISO,
   startOfMonth,
   startOfToday,
-  startOfYear,
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { HistVenda, Produto } from '../types';
 import { DiaSemana, Visita, VisitaStatus } from '../types/agenda';
 import { cn, formatWeight } from '../lib/utils';
+import { getCycleWeek } from '../lib/cycleWeek';
 import { useAgendaPendencias } from '../hooks/useAgendaPendencias';
 import { isAgendaPendenciaAtiva, sortAgendaPendencias } from '../lib/agendaPendencias';
 
@@ -46,12 +45,6 @@ const DIAS_MAP: Record<number, DiaSemana> = {
   4: 'Quinta',
   5: 'Sexta'
 };
-
-function getCycleWeek(date: Date): 1 | 2 {
-  const anchor = startOfYear(date);
-  const weeksSinceAnchor = differenceInWeeks(date, anchor);
-  return weeksSinceAnchor % 2 === 0 ? 1 : 2;
-}
 
 function getDayName(date: Date): DiaSemana | null {
   const dayIdx = date.getDay();

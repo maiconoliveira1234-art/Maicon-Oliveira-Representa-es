@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
-import { differenceInWeeks, startOfYear } from 'date-fns';
+import { getCycleWeek } from '../lib/cycleWeek';
 import { cycle, eventBody, eventId, localDay, nextDay } from '../../supabase/functions/google-calendar/model';
 
 assert.equal(localDay(new Date('2026-09-21T02:59:59Z')), '2026-09-20');
 assert.equal(localDay(new Date('2026-09-21T03:00:00Z')), '2026-09-21');
 assert.equal(nextDay('2024-02-28'), '2024-02-29');
 assert.equal(nextDay('2026-12-31'), '2027-01-01');
-for (const year of [2024, 2026, 2027]) {
+// A volta de 11/01/2027 abre a Semana 1; segunda a domingo ficam na mesma semana e a virada do ano não reinicia o ciclo.
+for (const [iso, week] of [['2027-01-11',1],['2027-01-15',1],['2027-01-17',1],['2027-01-18',2],['2027-01-25',1],['2027-01-04',2],['2027-01-08',2],['2026-12-28',1],['2027-12-27',1],['2028-01-03',2]] as const) {
+  assert.equal(cycle(iso).week, week, iso);
+}
+for (const year of [2026, 2027, 2028]) {
   for (let day = new Date(year, 0, 1, 12); day.getFullYear() === year; day.setDate(day.getDate() + 1)) {
     const iso = `${year}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`;
-    assert.equal(cycle(iso).week, differenceInWeeks(day, startOfYear(day)) % 2 + 1);
+    assert.equal(cycle(iso).week, getCycleWeek(day), iso);
+    const monday = new Date(day); monday.setDate(day.getDate() - (day.getDay() + 6) % 7);
+    assert.equal(getCycleWeek(day), getCycleWeek(monday), iso);
   }
 }
 const event = eventBody('2026-09-21', ' Cliente Exemplo ', '08:00:00', '09:00:00');

@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import { geocodeAddress } from '../services/geocodingService';
 import { calculateDistance, solveGreedyTSP } from './locationUtils';
 import { Visita, DiaSemana, VisitaStatus } from '../types/agenda';
-import { differenceInWeeks, startOfYear } from 'date-fns';
+import { getCycleWeek } from './cycleWeek';
 
 const DIAS_UTEIS: DiaSemana[] = ['Segunda', 'Terça', 'Quarta', 'Quinta'];
 const MAX_DAY_LIMIT = 8; // Limite de visitas por dia para otimização saudável
@@ -75,14 +75,7 @@ function chooseBestSlotForNewClient(
   return bestChoice;
 }
 
-/**
- * Retorna qual a semana do ciclo de 2 semanas baseada na data
- */
-export function getCycleWeek(date: Date): 1 | 2 {
-  const anchor = startOfYear(date);
-  const weeksSinceAnchor = differenceInWeeks(date, anchor);
-  return (weeksSinceAnchor % 2 === 0) ? 1 : 2;
-}
+export { getCycleWeek };
 
 /**
  * Calcula o baricentro (centro geográfico) de uma lista de visitas/clientes

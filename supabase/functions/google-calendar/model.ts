@@ -2,10 +2,12 @@ export const TIME_ZONE = 'America/Sao_Paulo';
 export function localDay(now = new Date()) {
  return new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year:'numeric', month:'2-digit', day:'2-digit' }).format(now);
 }
+// A semana de segunda a domingo que começa em 11/01/2027 é a Semana 1 (igual a src/lib/cycleWeek.ts).
 export function cycle(day: string) {
  const date = new Date(day+'T12:00:00Z');
- const days = Math.floor((date.getTime()-Date.UTC(date.getUTCFullYear(),0,1,12))/86400000);
- return {week: Math.floor(days/7)%2+1, weekday: ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'][date.getUTCDay()]};
+ const monday = date.getTime()-((date.getUTCDay()+6)%7)*86400000;
+ const weeks = Math.round((monday-Date.UTC(2027,0,11,12))/(7*86400000));
+ return {week: ((weeks%2)+2)%2+1, weekday: ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'][date.getUTCDay()]};
 }
 export function nextDay(day: string) { return new Date(Date.parse(day+'T12:00:00Z')+86400000).toISOString().slice(0,10); }
 export function eventBody(day: string, name: string, start?: string|null, end?: string|null, allDay = false, details: ClientDetails = {}) {
